@@ -171,6 +171,20 @@ table.nilai-cetak td.angka, table.nilai-cetak th.angka { text-align: center; }
 .ttd-tempat { text-align: right; font-size: 0.93rem; margin-top: 1rem; }
 .ttd .nama { margin-top: 2.1rem; font-weight: 700; text-decoration: underline; }
 
+/* ---- Tombol mata kata sandi ---- */
+.pw-wrap { position: relative; display: block; width: 100%; }
+.pw-wrap input { width: 100%; min-height: 44px; padding-right: 3.25rem; }
+.pw-toggle {
+  position: absolute; top: 50%; right: 0; transform: translateY(-50%);
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  padding: 0; display: grid; place-items: center;
+  background: transparent; color: var(--muted);
+  border: none; border-radius: 6px; cursor: pointer;
+}
+.pw-toggle:hover { background: transparent; color: var(--navy); }
+.pw-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; color: var(--navy); }
+.pw-toggle svg { width: 22px; height: 22px; display: block; pointer-events: none; }
+
 @media print {
   .topbar, .no-print { display: none !important; }
   body { background: #fff; }

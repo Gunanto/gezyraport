@@ -156,3 +156,61 @@ async function buildFooter() {
   document.body.appendChild(el);
 }
 buildFooter();
+
+/* ---- Tombol mata lihat/sembunyikan kata sandi (semua field password) ---- */
+const IKON_MATA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const IKON_MATA_CORET = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12A3 3 0 1 1 9.88 9.88"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+
+function pasangTombolMata(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  const inputs = [];
+  if (scope.matches && scope.matches('input[type="password"]:not([data-tombol-mata])')) inputs.push(scope);
+  scope.querySelectorAll('input[type="password"]:not([data-tombol-mata])').forEach((i) => inputs.push(i));
+  inputs.forEach((input) => {
+    if (!input.parentNode || input.dataset.tombolMata) return;
+    input.dataset.tombolMata = "1";
+    const bungkus = document.createElement("span");
+    bungkus.className = "pw-wrap";
+    input.parentNode.insertBefore(bungkus, input);
+    bungkus.appendChild(input);
+    const tombol = document.createElement("button");
+    tombol.type = "button";
+    tombol.className = "pw-toggle";
+    tombol.setAttribute("aria-label", "Tampilkan kata sandi");
+    tombol.setAttribute("aria-pressed", "false");
+    tombol.title = "Tampilkan kata sandi";
+    tombol.innerHTML = IKON_MATA;
+    // Jangan rebut fokus dari field saat tombol ditekan.
+    tombol.addEventListener("mousedown", (e) => e.preventDefault());
+    tombol.addEventListener("click", (e) => {
+      e.preventDefault();
+      const tampil = input.type === "password";
+      const mulai = input.selectionStart;
+      const akhir = input.selectionEnd;
+      input.type = tampil ? "text" : "password";
+      tombol.innerHTML = tampil ? IKON_MATA_CORET : IKON_MATA;
+      const label = tampil ? "Sembunyikan kata sandi" : "Tampilkan kata sandi";
+      tombol.setAttribute("aria-label", label);
+      tombol.setAttribute("aria-pressed", String(tampil));
+      tombol.title = label;
+      input.focus({ preventScroll: true });
+      if (mulai !== null && akhir !== null) {
+        try { input.setSelectionRange(mulai, akhir); } catch { /* abaikan */ }
+      }
+    });
+    bungkus.appendChild(tombol);
+  });
+}
+
+pasangTombolMata(document);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => pasangTombolMata(document));
+}
+// Field password yang ditambahkan belakangan (render dinamis) ikut diberi mata.
+if (window.MutationObserver && document.body) {
+  new MutationObserver((mutations) => {
+    mutations.forEach((m) => m.addedNodes.forEach((n) => {
+      if (n.nodeType === 1) pasangTombolMata(n);
+    }));
+  }).observe(document.body, { childList: true, subtree: true });
+}
