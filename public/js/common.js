@@ -43,7 +43,46 @@ function navGuru(user) {
 function navItems(user) {
   if (!user) return [];
   if (user.role === "guru") return navGuru(user);
-  return NAVS[user.role] || [];
+  const items = [...(NAVS[user.role] || [])];
+  if (user.role === "admin" && user.terintegrasi)
+    items.push(["Sinkronisasi GezyLogin", "/sinkronisasi.html"]);
+  return items;
+}
+
+/** Pill penanda tautan pusat / nonaktif untuk daftar master. */
+function pillPusat(row) {
+  let h = "";
+  if (row && row.central_user_id != null || row && row.central_class_id != null)
+    h += ' <span class="pill-pusat">Tertaut pusat</span>';
+  if (row && Number(row.aktif ?? 1) === 0)
+    h += ' <span class="pill-nonaktif">Nonaktif</span>';
+  return h;
+}
+
+/** Pengalih aplikasi Gezy (hanya mode terintegrasi). */
+async function buildPengalih(user) {
+  if (!user || !user.terintegrasi) return;
+  const bar = document.querySelector(".topbar");
+  if (!bar || document.getElementById("pengalihAplikasi")) return;
+  try {
+    const r = await api("/api/aplikasi");
+    if (!r.ok || !r.data) return;
+    const apps = (r.data.apps || []).filter((a) => !a.diSini && a.href);
+    if (!apps.length && !r.data.portal) return;
+    const sel = document.createElement("select");
+    sel.id = "pengalihAplikasi";
+    sel.className = "pengalih-aplikasi";
+    sel.setAttribute("aria-label", "Beralih aplikasi Gezy");
+    sel.innerHTML =
+      '<option value="">⇄ Aplikasi Gezy</option>' +
+      (r.data.portal ? `<option value="${esc(r.data.portal)}">Portal GezyLogin</option>` : "") +
+      apps.map((a) => `<option value="${esc(a.href)}">${esc(a.nama)}</option>`).join("");
+    sel.addEventListener("change", () => {
+      if (sel.value) location.href = sel.value;
+    });
+    const info = document.getElementById("userInfo");
+    bar.insertBefore(sel, info || null);
+  } catch (e) { /* pengalih tidak boleh menggagalkan halaman */ }
 }
 
 const ROLE_NAMES = { admin: "Admin", guru: "Guru", siswa: "Siswa/Ortu" };
@@ -94,6 +133,7 @@ async function requireLogin(roles) {
     info.textContent = `${nama} (${ROLE_NAMES[user.role] || user.role})`;
   }
   buildNav(user);
+  buildPengalih(user);
   const btn = document.getElementById("btnLogout");
   if (btn) btn.onclick = logout;
   return user;
@@ -130,6 +170,7 @@ async function buildFooter() {
   let baris1 = "© 2026 GezyTech App · Dikembangkan oleh PakGun";
   let baris2 = "GezyRaport — SMP Negeri 1 Punggur";
   let namaSekolah = "";
+  let versi = "";
   try {
     const r = await fetch("/api/footer");
     if (r.ok) {
@@ -137,6 +178,7 @@ async function buildFooter() {
       if (d.footer_baris1) baris1 = d.footer_baris1;
       if (d.footer_baris2) baris2 = d.footer_baris2;
       if (d.nama_sekolah) namaSekolah = d.nama_sekolah;
+      if (d.versi) versi = d.versi;
     }
   } catch (e) { /* pakai bawaan */ }
   // Nama sekolah ikut setting admin — di header semua halaman dan di login.
@@ -152,7 +194,7 @@ async function buildFooter() {
   el.className = "global-footer";
   el.innerHTML =
     "<div>" + esc(baris1).replace(/PakGun/g, "<b>PakGun</b>") + "</div>" +
-    (baris2 ? '<div class="foot-sub">' + esc(baris2) + "</div>" : "");
+    (baris2 ? '<div class="foot-sub">' + esc(baris2) + (versi ? " · Versi " + esc(versi) : "") + "</div>" : "");
   document.body.appendChild(el);
 }
 buildFooter();

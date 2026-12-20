@@ -173,3 +173,36 @@ Uji manual dan lihat hasilnya:
 sudo systemctl start gezyraport-telegram-backup.service
 sudo journalctl -u gezyraport-telegram-backup.service -n 20 --no-pager
 ```
+
+## Integrasi SSO GezyLogin (1.1.0)
+
+Mode mandiri adalah bawaan: env GezyLogin kosong = perilaku lama persis
+(login lokal, master lokal, tanpa tombol SSO/pengalih/sinkronisasi).
+Mode terintegrasi diaktifkan lewat `.env` di VPS (secret tidak pernah
+lewat chat/Git):
+
+```bash
+GEZYLOGIN_BASE_URL=https://sso.contoh.web.id
+GEZYLOGIN_CLIENT_ID=gezyraport
+GEZYLOGIN_CLIENT_SECRET=...        # klien confidential + scope directory:read
+GEZYLOGIN_WEBHOOK_SECRET=...       # opsional, verifikasi ketukan autosync
+GEZYLOGIN_REDIRECT_URI=https://raport.contoh.web.id/auth/callback
+GEZYLOGIN_AUTO_SYNC=0              # opsional, mematikan autosync
+```
+
+Di Panel Admin GezyLogin > Klien Aplikasi: klien `gezyraport` dijadikan
+confidential, secret dibuat, callback `/auth/callback` + mulai-SSO
+`/auth/sso/start` diisi domain aplikasi, scope `directory:read`
+diberikan. Sesudah restart: admin membuka menu **Sinkronisasi
+GezyLogin**, menjalankan **Simulasi** (baca Baris Gagal, tautkan
+guru/murid yang orangnya sama lewat dropdown nama), baru **Terapkan**.
+Autosync (ketukan + cek 15 menit + paksa 01.00 WIB) hanya jalan
+sesudah terapkan manual pertama berhasil bersih.
+
+Pemetaan peran: app_admin berlingkup GezyRaport → admin, guru/kepala
+sekolah → guru, murid → siswa tertaut dirinya, ortu → siswa tertaut
+anaknya. Admin/superadmin pusat murni masuk antrean tautan manual.
+Pusat hanya menyentuh kolom identitas; flag BK/staf/jabatan, wali
+kelas, ampuhan, rentang nilai, nilai/catatan, dan desain kop tetap
+lokal. Saklar "Kelola pengguna & kelas lokal" dari pusat: Baca-saja
+menolak mutasi master (reset sandi + nonaktifkan tetap boleh).

@@ -1,11 +1,22 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, existsSync } from "node:fs";
+import { dirname } from "node:path";
 
-if (!existsSync("data")) mkdirSync("data", { recursive: true });
-if (!existsSync("data/uploads")) mkdirSync("data/uploads", { recursive: true });
-
-export const db = new Database("data/raport.db");
+/**
+ * Buka database + jalankan skema/migrasi non-destruktif.
+ * Jalur bawaan tetap data/raport.db (relatif cwd, seperti semula).
+ * GEZYRAPORT_DB_PATH hanya untuk tes/instans uji supaya DB asli
+ * tidak pernah tersentuh pengujian.
+ */
+export function bukaDb(jalur: string): Database {
+if (jalur !== ":memory:") {
+  const dir = dirname(jalur);
+  if (dir && dir !== "." && !existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!existsSync("data/uploads")) mkdirSync("data/uploads", { recursive: true });
+}
+const db = new Database(jalur);
 db.exec("PRAGMA journal_mode = WAL;");
+db.exec("PRAGMA busy_timeout = 5000;");
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -180,3 +191,82 @@ CREATE TABLE IF NOT EXISTS activity_log (
 CREATE INDEX IF NOT EXISTS idx_log_waktu ON activity_log(waktu DESC);
 CREATE INDEX IF NOT EXISTS idx_log_aksi ON activity_log(aksi);
 `);
+
+/* ---------- Migrasi 1.1.0: fondasi integrasi GezyLogin ----------
+   Kolom tautan pusat + penanda aktif/nonaktif (hapus fisik hanya
+   untuk data lokal tak tertaut di mode mandiri), tabel status
+   sinkronisasi, antrean tautan SSO pending, tautan akun
+   murid/ortu -> siswa, dan cache pengaturan pusat. Semua
+   non-destruktif; mode mandiri (env kosong) berperilaku sama. */
+const tambahKolom = (tabel: string, kolom: string, ddl: string) => {
+  if (!kolomAda(tabel, kolom)) {
+    try { db.exec(`ALTER TABLE ${tabel} ADD COLUMN ${kolom} ${ddl}`); } catch { /* sudah ada */ }
+  }
+};
+tambahKolom("users", "central_user_id", "INTEGER");
+tambahKolom("users", "central_status", "TEXT");
+tambahKolom("users", "central_roles", "TEXT");
+tambahKolom("users", "admin_dari_pusat", "INTEGER NOT NULL DEFAULT 0");
+tambahKolom("users", "aktif", "INTEGER NOT NULL DEFAULT 1");
+tambahKolom("guru", "central_user_id", "INTEGER");
+tambahKolom("guru", "central_status", "TEXT");
+tambahKolom("guru", "aktif", "INTEGER NOT NULL DEFAULT 1");
+tambahKolom("siswa", "central_user_id", "INTEGER");
+tambahKolom("siswa", "central_status", "TEXT");
+tambahKolom("siswa", "aktif", "INTEGER NOT NULL DEFAULT 1");
+tambahKolom("kelas", "central_class_id", "INTEGER");
+tambahKolom("kelas", "kode", "TEXT");
+tambahKolom("kelas", "aktif", "INTEGER NOT NULL DEFAULT 1");
+db.exec(`
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  mode TEXT NOT NULL DEFAULT 'otomatis',
+  gerbang_lolos INTEGER NOT NULL DEFAULT 0,
+  last_event_id INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'menunggu',
+  jumlah_gagal INTEGER NOT NULL DEFAULT 0,
+  pesan TEXT,
+  baris_gagal TEXT,
+  catatan TEXT,
+  last_summary TEXT,
+  cek_terakhir_at TEXT,
+  last_synced_at TEXT,
+  laporan_terakhir_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sso_tautan_pending (
+  central_user_id INTEGER PRIMARY KEY,
+  username TEXT NOT NULL,
+  nama TEXT NOT NULL,
+  roles TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  pertama_terlihat TEXT DEFAULT (datetime('now')),
+  terakhir_terlihat TEXT DEFAULT (datetime('now'))
+);
+/* Tautan akun peran siswa -> data siswa: jenis 'murid' (akun murid
+   pusat ke dirinya), 'ortu' (akun ortu pusat ke anaknya, boleh
+   lebih dari satu anak), 'manual' (penautan admin lokal).
+   siswa.user_id lama (akun bersama username=NIS) tetap berlaku. */
+CREATE TABLE IF NOT EXISTS siswa_links (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  siswa_id INTEGER NOT NULL REFERENCES siswa(id),
+  jenis TEXT NOT NULL DEFAULT 'manual' CHECK (jenis IN ('manual','murid','ortu')),
+  PRIMARY KEY (user_id, siswa_id)
+);
+`);
+for (const idx of [
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_central ON users(central_user_id) WHERE central_user_id IS NOT NULL",
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_guru_central ON guru(central_user_id) WHERE central_user_id IS NOT NULL",
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_siswa_central ON siswa(central_user_id) WHERE central_user_id IS NOT NULL",
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_kelas_central ON kelas(central_class_id) WHERE central_class_id IS NOT NULL",
+]) {
+  try { db.exec(idx); } catch { /* duplikat lama: sinkronisasi melaporkan bentroknya */ }
+}
+try { db.exec("INSERT OR IGNORE INTO sync_state (id) VALUES (1)"); } catch { /* abaikan */ }
+return db;
+}
+
+export const db = bukaDb(process.env.GEZYRAPORT_DB_PATH || "data/raport.db");

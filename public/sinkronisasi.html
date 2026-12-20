@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sinkronisasi GezyLogin — GezyRaport</title>
+<link rel="stylesheet" href="/css/style.css?v=20261220a">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🎓 GezyRaport <small>SMPN 1 Punggur</small></div>
+  <nav id="nav"></nav>
+  <div class="spacer"></div>
+  <span class="userinfo" id="userInfo"></span>
+  <button class="btn small" id="btnLogout">Keluar</button>
+</header>
+<main class="container">
+  <div class="card">
+    <h2>🔄 Sinkronisasi GezyLogin</h2>
+    <div id="msg" class="alert hidden"></div>
+    <div id="statusBox"><p class="muted">Memuat...</p></div>
+    <div class="toolbar" style="margin-top:1rem">
+      <button class="btn" id="btnSimulasi" type="button">Simulasi</button>
+      <button class="btn green" id="btnTerapkan" type="button">Terapkan Sinkronisasi</button>
+    </div>
+    <p class="muted">Selalu Simulasi dulu: baca Baris Gagal satu-satu dan tautkan guru/murid yang orangnya sama dengan data lokal, baru Terapkan. Ampuhan, wali kelas, flag BK/staf/jabatan, rentang nilai, dan desain kop tidak ditimpa sinkronisasi.</p>
+    <div id="hasil"></div>
+  </div>
+  <div class="card">
+    <h2>Saklar Sinkronisasi Otomatis</h2>
+    <p class="muted">Otomatis: ketukan pusat + cek versi tiap 15 menit + paksa 01.00 WIB, hanya sesudah sinkronisasi manual awal berhasil bersih. Manual: hanya tombol di atas.</p>
+    <div class="toolbar">
+      <button class="btn small" id="btnModeOtomatis" type="button">Otomatis</button>
+      <button class="btn small" id="btnModeManual" type="button">Manual</button>
+      <span id="modeKini" class="muted"></span>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Antrean Tautan SSO</h2>
+    <p class="muted">Akun admin/superadmin GezyLogin yang belum tertaut. Pilih pengguna lokal yang orangnya sama (dropdown nama), lalu tautkan.</p>
+    <div id="pendingBox"><p class="muted">Tidak ada antrean.</p></div>
+  </div>
+</main>
+<script src="/js/common.js?v=20261220a"></script>
+<script>
+let statusData = null;
+
+function ringkasanHtml(lap) {
+  const s = lap.summary || {};
+  const baris = Object.keys(s).filter((k) => typeof s[k] === "object").map((k) => {
+    const g = s[k];
+    return `<tr><td>${esc(k)}</td><td>${g.tambah}</td><td>${g.ubah}</td><td>${g.nonaktif}</td><td>${g.gagal}</td></tr>`;
+  }).join("");
+  let h = `<h3>Hasil ${lap.mode === "simulasi" ? "Simulasi (belum diterapkan)" : "Terapkan"} — status: ${esc(lap.status)}, ${lap.jumlah_gagal} Baris Gagal</h3>
+  <table class="data"><thead><tr><th>Bagian</th><th>Tambah</th><th>Ubah</th><th>Nonaktif</th><th>Gagal</th></tr></thead><tbody>${baris}</tbody></table>`;
+  const d = lap.detail || {};
+  const daftar = (judul, arr) => arr && arr.length
+    ? `<p><b>${judul} (${arr.length}):</b> ${arr.map(esc).join(", ")}</p>` : "";
+  h += daftar("Guru baru", d.guru_baru) + daftar("Murid baru", d.murid_baru)
+     + daftar("Naik jadi admin (app_admin)", d.guru_naik_admin)
+     + daftar("Turun dari admin", d.guru_turun_admin);
+  if (lap.baris_gagal && lap.baris_gagal.length) {
+    h += `<h3>Baris Gagal (${lap.baris_gagal.length}) — betulkan datanya, lalu sinkronkan lagi</h3><ul>` +
+      lap.baris_gagal.map((b) => `<li><b>${esc(b.entitas)} ${esc(b.kunci)}:</b> ${esc(b.pesan)}</li>`).join("") + "</ul>";
+  }
+  if (lap.catatan && lap.catatan.length) {
+    h += "<h3>Catatan</h3><ul>" + lap.catatan.map((x) => `<li>${esc(x)}</li>`).join("") + "</ul>";
+  }
+  // Penautan manual guru/murid belum tertaut (dropdown nama lokal).
+  const tautGuru = (d.guru_belum_tertaut || []).map((g) => `
+    <div class="toolbar"><span>Guru pusat <b>${esc(g.name)}</b> (${esc(g.username)}${g.nip ? ", NIP " + esc(g.nip) : ""}) orangnya sama dengan:</span>
+    <select id="taut-guru-${esc(g.sub)}">${(statusData.guru_lokal || []).map((x) =>
+      `<option value="${x.id}">${esc(x.nama)}${x.nip ? " (NIP " + esc(x.nip) + ")" : ""}</option>`).join("")}</select>
+    <button class="btn small" type="button" onclick="tautkanManual('guru','${esc(g.sub)}')">Tautkan</button></div>`).join("");
+  const tautMurid = (d.murid_belum_tertaut || []).map((m) => `
+    <div class="toolbar"><span>Murid pusat <b>${esc(m.name)}</b> (${esc(m.username)}${m.nis ? ", NIS " + esc(m.nis) : ""}) orangnya sama dengan:</span>
+    <select id="taut-murid-${esc(m.sub)}">${(statusData.siswa_lokal || []).map((x) =>
+      `<option value="${x.id}">${esc(x.nama)} (NIS ${esc(x.nis)})</option>`).join("")}</select>
+    <button class="btn small" type="button" onclick="tautkanManual('murid','${esc(m.sub)}')">Tautkan</button></div>`).join("");
+  if (tautGuru || tautMurid)
+    h += `<h3>Penautan manual (sebelum Terapkan, supaya tidak lahir akun ganda)</h3>${tautGuru}${tautMurid}`;
+  return h;
+}
+
+async function tautkanManual(jenis, sub) {
+  const sel = document.getElementById(`taut-${jenis}-${sub}`);
+  if (!sel || !sel.value) { showMsg("msg", "Tidak ada data lokal yang bisa ditautkan.", "error"); return; }
+  const r = await api("/api/admin/gezylogin/tautkan-manual", {
+    method: "POST",
+    body: JSON.stringify({ jenis, sub: Number(sub), lokal_id: Number(sel.value) }),
+  });
+  if (r.ok) { showMsg("msg", r.data.pesan, "success"); muatStatus(); }
+  else showMsg("msg", (r.data && r.data.error) || "Penautan gagal", "error");
+}
+
+async function jalankan(mode) {
+  hideMsg("msg");
+  document.getElementById("hasil").innerHTML = '<p class="muted">Menjalankan ' + mode + "...</p>";
+  const r = await api("/api/admin/gezylogin/" + mode, { method: "POST", body: "{}" });
+  if (!r.ok) {
+    document.getElementById("hasil").innerHTML = "";
+    showMsg("msg", (r.data && (r.data.error || r.data.pesan)) || "Sinkronisasi gagal", "error");
+    return;
+  }
+  document.getElementById("hasil").innerHTML = ringkasanHtml(r.data);
+  muatStatus();
+}
+
+async function muatStatus() {
+  const r = await api("/api/admin/gezylogin/status");
+  if (!r.ok) { showMsg("msg", "Gagal memuat status sinkronisasi", "error"); return; }
+  statusData = r.data;
+  const st = r.data.state;
+  document.getElementById("statusBox").innerHTML = r.data.terintegrasi
+    ? `<p>Mode: <b>terintegrasi</b> · Pusat: <code>${esc(r.data.base_url)}</code> · Klien: <code>${esc(r.data.client_id)}</code> · Secret Directory: <b>${r.data.secret_terisi ? "terisi" : "KOSONG — sinkronisasi belum bisa jalan"}</b></p>
+       <p>Kelola pengguna &amp; kelas lokal: <b>${r.data.kelola_lokal_aktif ? "Aktif" : "Baca-saja (dari pusat)"}</b> ·
+       Status terakhir: <b>${esc(st.status)}</b>${st.last_synced_at ? " · " + esc(st.last_synced_at) : ""} ·
+       Baris Gagal terakhir: <b>${st.jumlah_gagal}</b><br>
+       Gerbang autosync: <b>${st.gerbang_lolos ? "lolos (sinkronisasi manual awal bersih pernah berhasil)" : "belum lolos — otomatis menunggu Simulasi + Terapkan manual yang bersih"}</b></p>
+       ${st.pesan ? `<p class="muted">${esc(st.pesan)}</p>` : ""}`
+    : `<p>GezyRaport ini mode mandiri: integrasi GezyLogin belum dikonfigurasi (env <code>GEZYLOGIN_BASE_URL</code> kosong), jadi tidak ada sinkronisasi. Login lokal dan data master lokal berjalan seperti biasa.</p>`;
+  document.getElementById("modeKini").textContent = "Posisi kini: " + (st.mode === "manual" ? "Manual" : "Otomatis");
+  const pending = r.data.pending || [];
+  document.getElementById("pendingBox").innerHTML = pending.length
+    ? pending.map((p) => `
+      <div class="toolbar"><span><b>${esc(p.nama)}</b> (${esc(p.username)}, peran pusat: ${esc((p.roles || []).join(", "))}) tertaut ke:</span>
+      <select id="pending-${p.central_user_id}">${(r.data.pengguna_lokal || []).map((u) =>
+        `<option value="${u.id}">${esc(u.guru_nama || u.siswa_nama || u.username)} (${esc(u.username)}, ${esc(ROLE_NAMES[u.role] || u.role)})</option>`).join("")}</select>
+      <button class="btn small green" type="button" onclick="tautPending(${p.central_user_id})">Tautkan</button>
+      <button class="btn small red" type="button" onclick="tolakPending(${p.central_user_id})">Tolak</button></div>`).join("")
+    : '<p class="muted">Tidak ada antrean.</p>';
+}
+
+async function tautPending(sub) {
+  const sel = document.getElementById("pending-" + sub);
+  if (!sel || !sel.value) { showMsg("msg", "Tidak ada pengguna lokal yang bisa ditautkan.", "error"); return; }
+  const r = await api("/api/admin/gezylogin/pending/tautkan", {
+    method: "POST", body: JSON.stringify({ sub, user_id: Number(sel.value) }),
+  });
+  if (r.ok) { showMsg("msg", r.data.pesan, "success"); muatStatus(); }
+  else showMsg("msg", (r.data && r.data.error) || "Penautan gagal", "error");
+}
+async function tolakPending(sub) {
+  if (!confirm("Tolak antrean tautan ini?")) return;
+  await api("/api/admin/gezylogin/pending/tolak", { method: "POST", body: JSON.stringify({ sub }) });
+  muatStatus();
+}
+
+(async () => {
+  const user = await requireLogin(["admin"]);
+  if (!user) return;
+  document.getElementById("btnSimulasi").addEventListener("click", () => jalankan("simulasi"));
+  document.getElementById("btnTerapkan").addEventListener("click", () => jalankan("terapkan"));
+  const setMode = async (mode) => {
+    await api("/api/admin/gezylogin/mode", { method: "POST", body: JSON.stringify({ mode }) });
+    muatStatus();
+  };
+  document.getElementById("btnModeOtomatis").addEventListener("click", () => setMode("otomatis"));
+  document.getElementById("btnModeManual").addEventListener("click", () => setMode("manual"));
+  muatStatus();
+})();
+</script>
+</body>
+</html>

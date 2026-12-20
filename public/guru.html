@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Guru — GezyRaport</title>
-<link rel="stylesheet" href="/css/style.css?v=20261214a">
+<link rel="stylesheet" href="/css/style.css?v=20261220a">
 </head>
 <body>
 <header class="topbar">
@@ -67,7 +67,7 @@
     <div id="msgAjar" class="alert hidden"></div>
   </div>
 </main>
-<script src="/js/common.js?v=20261214a"></script>
+<script src="/js/common.js?v=20261220a"></script>
 <script>
 let daftar = [], daftarMapel = [], daftarKelas = [];
 let ajarGuruId = null, ajarList = [];
@@ -80,7 +80,7 @@ async function muat() {
     const peran = (g.is_bk ? '<span class="badge">BK</span>' : "") +
       (g.is_staf ? `<span class="badge" style="background:#dcfce7;color:#166534">Staf: ${esc(g.jabatan || "")}</span>` : "");
     return `<tr>
-      <td>${esc(g.nama)}</td><td>${esc(g.nip || "-")}</td><td>${esc(g.username || "-")}</td>
+      <td>${esc(g.nama)}${pillPusat(g)}</td><td>${esc(g.nip || "-")}</td><td>${esc(g.username || "-")}</td>
       <td>${peran || '<span class="muted">—</span>'}</td>
       <td>${g.is_bk ? `BK: ${g.jml_bk} kelas${g.jml_ajar ? ` + ${g.jml_ajar} pasangan` : ""}` : `${g.jml_ajar} pasangan`}</td>
       <td>

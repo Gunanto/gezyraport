@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Masuk — GezyRaport</title>
-<link rel="stylesheet" href="/css/style.css?v=20261214a">
+<link rel="stylesheet" href="/css/style.css?v=20261220a">
 </head>
 <body>
 <div class="login-wrap">
@@ -22,15 +22,25 @@
       </label>
       <button class="btn gold" type="submit">Masuk</button>
     </form>
+    <div id="ssoBox" class="hidden" style="margin-top:1rem">
+      <a class="btn gold" href="/auth/sso/start" style="display:block;text-align:center">Masuk dengan GezyLogin</a>
+      <p class="muted">Satu akun pusat untuk guru, murid, dan orang tua.</p>
+    </div>
     <p class="muted" style="margin-top:1rem">Akun siswa: username &amp; password = NIS.</p>
   </div>
 </div>
-<script src="/js/common.js?v=20261214a"></script>
+<script src="/js/common.js?v=20261220a"></script>
 <script>
 (async () => {
   // sudah login? langsung ke beranda
   const r = await api("/api/me");
   if (r.ok) location.href = "/";
+  try {
+    const f = await fetch("/api/footer").then((x) => x.json());
+    if (f.sso_aktif) document.getElementById("ssoBox").classList.remove("hidden");
+    const galat = new URLSearchParams(location.search).get("sso_error");
+    if (galat) showMsg("msg", galat);
+  } catch (e) { /* mode mandiri: tombol SSO tetap sembunyi */ }
 })();
 document.getElementById("formLogin").addEventListener("submit", async (e) => {
   e.preventDefault();

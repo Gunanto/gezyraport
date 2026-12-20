@@ -6,6 +6,7 @@ export interface SessionUser {
   id: number;
   username: string;
   role: string;
+  central_user_id: number | null;
 }
 
 const SESSION_DAYS = 7;
@@ -30,17 +31,22 @@ export function getSessionUser(c: Context): SessionUser | null {
   if (!sid) return null;
   const s = db
     .query(
-      `SELECT s.user_id, s.expires_at, u.username, u.role
+      `SELECT s.user_id, s.expires_at, u.username, u.role,
+              u.central_user_id, u.aktif, u.central_status
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ?`
     )
     .get(sid) as any;
   if (!s) return null;
+  if (Number(s.aktif ?? 1) === 0 || s.central_status === "nonaktif") {
+    destroySession(sid);
+    return null;
+  }
   if (s.expires_at < Date.now()) {
     destroySession(sid);
     return null;
   }
-  return { id: s.user_id, username: s.username, role: s.role };
+  return { id: s.user_id, username: s.username, role: s.role, central_user_id: s.central_user_id ?? null };
 }
 
 export function setSessionCookie(c: Context, sid: string): void {

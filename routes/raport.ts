@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { db } from "../db";
 import { requireRole } from "../auth";
+import { bolehAksesSiswa, guruBolehLihatKelas, siswaTertaut } from "../lib/akses";
 import {
   periodeAktif,
   predikatUntuk,
@@ -123,15 +124,15 @@ raport.get("/raport", (c) => {
   const u = c.get("user") as any;
   let siswa_id: any = c.req.query("siswa_id");
 
-  // siswa/ortu tanpa parameter -> raport miliknya sendiri
+  // siswa/ortu tanpa parameter -> raport tertaut pertamanya
+  // (akun bersama lama, akun murid pusat, atau anak pertama ortu).
   if (!siswa_id) {
     if (u.role !== "siswa")
       return c.json({ error: "Parameter siswa_id wajib diisi" }, 400);
-    const own = db
-      .query("SELECT id FROM siswa WHERE user_id = ?")
-      .get(u.id) as any;
-    if (!own) return c.json({ error: "Data siswa tidak ditemukan" }, 404);
-    siswa_id = own.id;
+    const tertaut = siswaTertaut(db, u.id);
+    if (!tertaut.length)
+      return c.json({ error: "Data siswa tidak ditemukan" }, 404);
+    siswa_id = tertaut[0].id;
   }
 
   const sw = ambilSiswa(Number(siswa_id));
@@ -139,22 +140,16 @@ raport.get("/raport", (c) => {
 
   // ---- Guard akses ----
   if (u.role === "siswa") {
-    const own = db
-      .query("SELECT id FROM siswa WHERE user_id = ?")
-      .get(u.id) as any;
-    if (!own || Number(siswa_id) !== own.id)
+    if (!bolehAksesSiswa(db, u.id, Number(siswa_id)))
       return c.json({ error: "Akses ditolak" }, 403);
   } else if (u.role === "guru") {
     const g = db.query("SELECT id FROM guru WHERE user_id = ?").get(u.id) as any;
     if (!g) return c.json({ error: "Data guru tidak ditemukan" }, 404);
-    const boleh = db
-      .query(
-        "SELECT 1 FROM guru_mapel WHERE guru_id = ? AND kelas_id = ? LIMIT 1"
-      )
-      .get(g.id, sw.kelas_id);
-    if (!boleh)
+    // Baca-saja untuk kelas binaan: ampuhan, wali, dan BK
+    // (BK murni + wali non-mengajar tidak lagi kena 403).
+    if (!guruBolehLihatKelas(db, g.id, sw.kelas_id))
       return c.json(
-        { error: "Anda tidak mengajar di kelas siswa ini" },
+        { error: "Siswa ini bukan di kelas binaan Anda (ampuhan/wali/BK)" },
         403
       );
   }

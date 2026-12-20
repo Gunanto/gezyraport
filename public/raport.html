@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Raport Saya — GezyRaport</title>
-<link rel="stylesheet" href="/css/style.css?v=20261214a">
+<link rel="stylesheet" href="/css/style.css?v=20261220a">
 </head>
 <body>
 <header class="topbar">
@@ -17,13 +17,18 @@
 <main class="container">
   <div class="card">
     <div id="msg" class="alert hidden"></div>
+    <div id="pemilihAnak" class="toolbar no-print hidden">
+      <label>Raport anak:
+        <select id="pilihSiswa"></select>
+      </label>
+    </div>
     <div id="isiRaport"><p class="muted">Memuat...</p></div>
     <div class="toolbar no-print">
       <a class="btn gold" id="btnCetak" href="#">🖨 Cetak / Simpan PDF</a>
     </div>
   </div>
 </main>
-<script src="/js/common.js?v=20261214a"></script>
+<script src="/js/common.js?v=20261220a"></script>
 <script>
 function ringkas(data) {
   const id = data.identitas;
@@ -94,7 +99,20 @@ function ringkas(data) {
   const user = await requireLogin();
   if (!user) return;
   const params = new URLSearchParams(location.search);
-  const q = user.role === "siswa" ? "" : (params.get("siswa") ? `?siswa_id=${params.get("siswa")}` : "");
+  const tertaut = user.siswa_tertaut || [];
+  if (user.role === "siswa" && tertaut.length > 1) {
+    const box = document.getElementById("pemilihAnak");
+    const sel = document.getElementById("pilihSiswa");
+    box.classList.remove("hidden");
+    sel.innerHTML = tertaut.map((t) =>
+      `<option value="${t.id}">${esc(t.nama)} (${esc(t.nis)})</option>`).join("");
+    sel.value = params.get("siswa") || String(tertaut[0].id);
+    sel.addEventListener("change", () => {
+      location.href = "/raport.html?siswa=" + sel.value;
+    });
+  }
+  const siswaParam = params.get("siswa");
+  const q = siswaParam ? `?siswa_id=${siswaParam}` : "";
   if (!q && user.role !== "siswa") {
     document.getElementById("isiRaport").innerHTML =
       '<p class="muted">Buka raport siswa lewat halaman <a href="/cetak.html">cetak</a> dengan parameter ?siswa=ID.</p>';
@@ -108,7 +126,7 @@ function ringkas(data) {
     return;
   }
   document.getElementById("isiRaport").innerHTML = ringkas(r.data);
-  const sid = user.role === "siswa" ? user.siswa_id : params.get("siswa");
+  const sid = params.get("siswa") || user.siswa_id;
   document.getElementById("btnCetak").href = `/cetak.html?siswa=${sid}`;
 })();
 </script>

@@ -3,15 +3,64 @@ import { db } from "../db";
 import { requireRole } from "../auth";
 import { parseCSV, csvField, validTanggalISO, nisExcel, normalisasiNIS, periodeAktif, catatLog, bungkusCSV, normalisasiTingkat, mapelCocokTingkat, tingkatDefaultKode } from "../util";
 import { existsSync, mkdirSync, unlinkSync, readdirSync } from "node:fs";
+import { gezyLoginConfig } from "../lib/sso";
+import { kelolaMasterLokalAktif } from "../lib/gezylogin";
 
 const admin = new Hono();
 admin.use(requireRole("admin"));
+
+/* Saklar kelola lokal pusat (1.1.0): bila pusat menetapkan
+   Baca-saja, mutasi master pengguna/guru/siswa/kelas ditolak 403.
+   Yang tetap boleh: reset sandi, nonaktifkan (DELETE menjadi
+   nonaktif), flag lokal guru (BK/staf/jabatan), wali kelas,
+   agama/jenis kelamin siswa, ampuhan, mapel, desain kop, backup.
+   Mode mandiri: saklar selalu Aktif, perilaku lama persis. */
+const MASTER_POLA = [/^\/users(\/|$)/, /^\/kelas(\/|$)/, /^\/siswa(\/|$)/, /^\/guru(\/|$)/];
+admin.use(async (c, next) => {
+  if (c.req.method === "GET" || kelolaMasterLokalAktif(db, gezyLoginConfig()))
+    return next();
+  const path = c.req.path.replace(/^\/api\/admin/, "");
+  if (!MASTER_POLA.some((r) => r.test(path))) return next();
+  if (/^\/guru\/\d+\/ajar$/.test(path)) return next(); // ampuhan lokal
+  if (c.req.method === "DELETE") return next(); // nonaktifkan tetap boleh
+  if (c.req.method === "PUT") {
+    const body = await c.req.json().catch(() => ({}));
+    const kunci = Object.keys(body ?? {}).filter(
+      (k) => body[k] !== undefined && body[k] !== null && body[k] !== "",
+    );
+    const boleh: Record<string, string[]> = {
+      users: ["password"],
+      guru: ["password", "is_bk", "is_staf", "jabatan"],
+      kelas: ["wali_guru_id"],
+      siswa: ["agama", "jenis_kelamin"],
+    };
+    const segmen = path.split("/")[1];
+    const daftarBoleh = boleh[segmen] ?? [];
+    // is_bk/is_staf bernilai 0/false adalah perubahan sah flag lokal.
+    const kunciSemua = Object.keys(body ?? {});
+    if (kunciSemua.every((k) => daftarBoleh.includes(k))) return next();
+    void kunci;
+  }
+  return c.json(
+    {
+      error:
+        "Kelola pengguna & kelas lokal sedang Baca-saja dari GezyLogin. Ubah data master di Panel Admin GezyLogin, lalu sinkronkan. Reset sandi dan nonaktifkan tetap boleh di sini.",
+    },
+    403,
+  );
+});
+
+/** Hapus = nonaktifkan bila tertaut pusat atau saklar Baca-saja. */
+function hapusJadiNonaktif(tertautPusat: boolean): boolean {
+  return tertautPusat || !kelolaMasterLokalAktif(db, gezyLoginConfig());
+}
 
 /* ================= USERS ================= */
 
 admin.get("/users", (c) => {
   const q = (c.req.query("q") || "").trim();
   const sql = `SELECT u.id, u.username, u.role, u.created_at,
+              u.central_user_id, u.aktif,
               g.id AS guru_id, g.nama AS guru_nama,
               s.id AS siswa_id, s.nama AS siswa_nama, s.nis
        FROM users u
@@ -126,8 +175,14 @@ admin.delete("/users/:id", (c) => {
   const me = c.get("user") as any;
   if (Number(id) === me.id)
     return c.json({ error: "Tidak bisa menghapus akun sendiri" }, 400);
-  const ada = db.query("SELECT id FROM users WHERE id = ?").get(id);
+  const ada = db.query("SELECT * FROM users WHERE id = ?").get(id) as any;
   if (!ada) return c.json({ error: "User tidak ditemukan" }, 404);
+  if (hapusJadiNonaktif(ada.central_user_id != null)) {
+    db.query("UPDATE users SET aktif = 0 WHERE id = ?").run(id);
+    db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
+    catatLog(c, "nonaktifkan_pengguna", `id ${id}`);
+    return c.json({ ok: true, nonaktif: true, pesan: "Pengguna dinonaktifkan (data tertaut pusat tidak dihapus fisik)." });
+  }
   const g = db.query("SELECT id FROM guru WHERE user_id = ?").get(id) as any;
   if (g) {
     db.query("DELETE FROM guru_mapel WHERE guru_id = ?").run(g.id);
@@ -138,6 +193,7 @@ admin.delete("/users/:id", (c) => {
     db.query("DELETE FROM guru WHERE id = ?").run(g.id);
   }
   db.query("UPDATE siswa SET user_id = NULL WHERE user_id = ?").run(id);
+  db.query("DELETE FROM siswa_links WHERE user_id = ?").run(id);
   db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
   db.query("DELETE FROM users WHERE id = ?").run(id);
   catatLog(c, "hapus_pengguna", `id ${id}`);
@@ -303,6 +359,13 @@ admin.put("/kelas/:id", async (c) => {
 
 admin.delete("/kelas/:id", (c) => {
   const id = c.req.param("id");
+  const kelasAda = db.query("SELECT * FROM kelas WHERE id = ?").get(id) as any;
+  if (!kelasAda) return c.json({ error: "Kelas tidak ditemukan" }, 404);
+  if (hapusJadiNonaktif(kelasAda.central_class_id != null)) {
+    db.query("UPDATE kelas SET aktif = 0 WHERE id = ?").run(id);
+    catatLog(c, "nonaktifkan_kelas", `id ${id}`);
+    return c.json({ ok: true, nonaktif: true, pesan: "Kelas dinonaktifkan (data tertaut pusat tidak dihapus fisik)." });
+  }
   const jml = (
     db.query("SELECT COUNT(*) AS j FROM siswa WHERE kelas_id = ?").get(id) as any
   ).j;
@@ -423,6 +486,14 @@ admin.delete("/siswa/:id", (c) => {
   const id = c.req.param("id");
   const sw = db.query("SELECT * FROM siswa WHERE id = ?").get(id) as any;
   if (!sw) return c.json({ error: "Siswa tidak ditemukan" }, 404);
+  if (hapusJadiNonaktif(sw.central_user_id != null)) {
+    db.query("UPDATE siswa SET aktif = 0 WHERE id = ?").run(id);
+    const akun = db.query("SELECT user_id FROM siswa_links WHERE siswa_id = ?").all(id) as any[];
+    for (const a of akun) db.query("DELETE FROM sessions WHERE user_id = ?").run(a.user_id);
+    if (sw.user_id) db.query("DELETE FROM sessions WHERE user_id = ?").run(sw.user_id);
+    catatLog(c, "nonaktifkan_siswa", `${sw.nama} (${sw.nis})`);
+    return c.json({ ok: true, nonaktif: true, pesan: "Siswa dinonaktifkan; nilai dan riwayatnya tetap utuh." });
+  }
   db.query("DELETE FROM nilai WHERE siswa_id = ?").run(id);
   db.query("DELETE FROM catatan_raport WHERE siswa_id = ?").run(id);
   if (sw.user_id) {
@@ -433,6 +504,7 @@ admin.delete("/siswa/:id", (c) => {
     db.query("DELETE FROM users WHERE id = ?").run(sw.user_id);
     void u;
   }
+  db.query("DELETE FROM siswa_links WHERE siswa_id = ?").run(id);
   db.query("DELETE FROM siswa WHERE id = ?").run(id);
   catatLog(c, "hapus_siswa", `${sw.nama} (${sw.nis})`);
   return c.json({ ok: true });
@@ -567,6 +639,7 @@ admin.get("/guru", (c) => {
   const rows = db
     .query(
       `SELECT g.id, g.user_id, g.nama, g.nip, g.is_bk, g.is_staf, g.jabatan,
+              g.central_user_id, g.aktif,
               u.username,
               (SELECT COUNT(*) FROM guru_mapel gm WHERE gm.guru_id = g.id) AS jml_ajar,
               CASE WHEN g.is_bk = 1
@@ -652,11 +725,21 @@ admin.delete("/guru/:id", (c) => {
   const id = c.req.param("id");
   const g = db.query("SELECT * FROM guru WHERE id = ?").get(id) as any;
   if (!g) return c.json({ error: "Guru tidak ditemukan" }, 404);
+  if (hapusJadiNonaktif(g.central_user_id != null)) {
+    db.query("UPDATE guru SET aktif = 0 WHERE id = ?").run(id);
+    if (g.user_id) {
+      db.query("UPDATE users SET aktif = 0 WHERE id = ?").run(g.user_id);
+      db.query("DELETE FROM sessions WHERE user_id = ?").run(g.user_id);
+    }
+    catatLog(c, "nonaktifkan_guru", `${g.nama}`);
+    return c.json({ ok: true, nonaktif: true, pesan: "Guru dinonaktifkan; ampuhan dan riwayatnya tetap utuh." });
+  }
   db.query("DELETE FROM guru_mapel WHERE guru_id = ?").run(id);
   db.query("DELETE FROM rentang_nilai WHERE guru_id = ?").run(id);
   db.query("UPDATE kelas SET wali_guru_id = NULL WHERE wali_guru_id = ?").run(id);
   if (g.user_id) {
     db.query("DELETE FROM sessions WHERE user_id = ?").run(g.user_id);
+    db.query("DELETE FROM siswa_links WHERE user_id = ?").run(g.user_id);
     db.query("DELETE FROM users WHERE id = ?").run(g.user_id);
   }
   db.query("DELETE FROM guru WHERE id = ?").run(id);
@@ -1352,6 +1435,7 @@ const BAGIAN_BACKUP = [
   "nilai",
   "catatan",
   "desain",
+  "sinkronisasi",
 ] as const;
 
 const LABEL_BAGIAN: Record<string, string> = {
@@ -1364,6 +1448,7 @@ const LABEL_BAGIAN: Record<string, string> = {
   nilai: "Nilai",
   catatan: "Catatan & Kehadiran",
   desain: "Desain Raport",
+  sinkronisasi: "Tautan & Status Sinkronisasi GezyLogin",
 };
 
 /** Ambil isi satu bagian untuk file backup. */
@@ -1373,25 +1458,25 @@ function ambilBagian(nama: string): any {
       return {
         users: db
           .query(
-            "SELECT id, username, password_hash, role, created_at FROM users ORDER BY id"
+            "SELECT id, username, password_hash, role, created_at, central_user_id, central_status, central_roles, admin_dari_pusat, aktif FROM users ORDER BY id"
           )
           .all(),
         guru: db
           .query(
-            "SELECT id, user_id, nama, nip, is_bk, is_staf FROM guru ORDER BY id"
+            "SELECT id, user_id, nama, nip, is_bk, is_staf, jabatan, central_user_id, central_status, aktif FROM guru ORDER BY id"
           )
           .all(),
       };
     case "siswa":
       return db
         .query(
-          "SELECT id, user_id, nis, nama, kelas_id, agama, jenis_kelamin FROM siswa ORDER BY id"
+          "SELECT id, user_id, nis, nama, kelas_id, agama, jenis_kelamin, central_user_id, central_status, aktif FROM siswa ORDER BY id"
         )
         .all();
     case "kelas":
       return db
         .query(
-          "SELECT id, nama, tingkat, wali_guru_id, tahun_ajaran, semester FROM kelas ORDER BY id"
+          "SELECT id, nama, tingkat, wali_guru_id, tahun_ajaran, semester, central_class_id, kode, aktif FROM kelas ORDER BY id"
         )
         .all();
     case "mapel":
@@ -1429,6 +1514,13 @@ function ambilBagian(nama: string): any {
         .all();
     case "desain":
       return db.query("SELECT * FROM desain_raport WHERE id = 1").get();
+    case "sinkronisasi":
+      return {
+        siswa_links: db.query("SELECT user_id, siswa_id, jenis FROM siswa_links").all(),
+        sync_state: db.query("SELECT * FROM sync_state WHERE id = 1").get(),
+        app_settings: db.query("SELECT key, value FROM app_settings").all(),
+        sso_tautan_pending: db.query("SELECT * FROM sso_tautan_pending").all(),
+      };
     default:
       return null;
   }
@@ -1462,31 +1554,37 @@ function tulisBagian(nama: string, data: any): number {
     case "pengguna": {
       if (!Array.isArray(data.users) || !Array.isArray(data.guru))
         throw new Error('Bagian "Pengguna & Guru" tidak valid');
+      db.exec("DELETE FROM siswa_links");
       db.exec("DELETE FROM guru");
       db.exec("DELETE FROM users");
       const iu = db.prepare(
-        "INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO users (id, username, password_hash, role, created_at, central_user_id, central_status, central_roles, admin_dari_pusat, aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       );
       for (const u of data.users) {
-        iu.run(u.id, u.username, u.password_hash, u.role, u.created_at ?? null);
+        iu.run(u.id, u.username, u.password_hash, u.role, u.created_at ?? null,
+          u.central_user_id ?? null, u.central_status ?? null, u.central_roles ?? null,
+          u.admin_dari_pusat ?? 0, u.aktif ?? 1);
         n++;
       }
       const ig = db.prepare(
-        "INSERT INTO guru (id, user_id, nama, nip, is_bk, is_staf) VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO guru (id, user_id, nama, nip, is_bk, is_staf, jabatan, central_user_id, central_status, aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       );
       for (const g of data.guru)
-        ig.run(g.id, g.user_id, g.nama, g.nip ?? null, g.is_bk ?? 0, g.is_staf ?? 0);
+        ig.run(g.id, g.user_id, g.nama, g.nip ?? null, g.is_bk ?? 0, g.is_staf ?? 0,
+          g.jabatan ?? null, g.central_user_id ?? null, g.central_status ?? null, g.aktif ?? 1);
       perbaikiSequence("users");
       perbaikiSequence("guru");
       break;
     }
     case "siswa": {
+      db.exec("DELETE FROM siswa_links");
       db.exec("DELETE FROM siswa");
       const q = db.prepare(
-        "INSERT INTO siswa (id, user_id, nis, nama, kelas_id, agama, jenis_kelamin) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO siswa (id, user_id, nis, nama, kelas_id, agama, jenis_kelamin, central_user_id, central_status, aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       );
       for (const r of data) {
-        q.run(r.id, r.user_id ?? null, r.nis, r.nama, r.kelas_id, r.agama ?? null, r.jenis_kelamin ?? null);
+        q.run(r.id, r.user_id ?? null, r.nis, r.nama, r.kelas_id, r.agama ?? null, r.jenis_kelamin ?? null,
+          r.central_user_id ?? null, r.central_status ?? null, r.aktif ?? 1);
         n++;
       }
       perbaikiSequence("siswa");
@@ -1495,10 +1593,11 @@ function tulisBagian(nama: string, data: any): number {
     case "kelas": {
       db.exec("DELETE FROM kelas");
       const q = db.prepare(
-        "INSERT INTO kelas (id, nama, tingkat, wali_guru_id, tahun_ajaran, semester) VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO kelas (id, nama, tingkat, wali_guru_id, tahun_ajaran, semester, central_class_id, kode, aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
       );
       for (const r of data) {
-        q.run(r.id, r.nama, r.tingkat ?? null, r.wali_guru_id ?? null, r.tahun_ajaran ?? null, r.semester ?? null);
+        q.run(r.id, r.nama, r.tingkat ?? null, r.wali_guru_id ?? null, r.tahun_ajaran ?? null, r.semester ?? null,
+          r.central_class_id ?? null, r.kode ?? null, r.aktif ?? 1);
         n++;
       }
       perbaikiSequence("kelas");
@@ -1599,6 +1698,45 @@ function tulisBagian(nama: string, data: any): number {
       n = 1;
       break;
     }
+    case "sinkronisasi": {
+      if (!data || typeof data !== "object")
+        throw new Error('Bagian "Sinkronisasi" tidak valid');
+      db.exec("DELETE FROM siswa_links");
+      const ql = db.prepare("INSERT OR IGNORE INTO siswa_links (user_id, siswa_id, jenis) VALUES (?, ?, ?)");
+      for (const r of data.siswa_links ?? []) {
+        // Tautan hanya dipulihkan bila kedua ujungnya ada.
+        const ada = db.query("SELECT 1 FROM users WHERE id = ?").get(r.user_id) &&
+          db.query("SELECT 1 FROM siswa WHERE id = ?").get(r.siswa_id);
+        if (ada) { ql.run(r.user_id, r.siswa_id, r.jenis ?? "manual"); n++; }
+      }
+      if (data.sync_state) {
+        const st = data.sync_state;
+        db.query(
+          `INSERT INTO sync_state (id, mode, gerbang_lolos, last_event_id, status, jumlah_gagal, pesan, baris_gagal, catatan, last_summary, cek_terakhir_at, last_synced_at, laporan_terakhir_at)
+           VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, gerbang_lolos = excluded.gerbang_lolos,
+             last_event_id = excluded.last_event_id, status = excluded.status,
+             jumlah_gagal = excluded.jumlah_gagal, pesan = excluded.pesan,
+             baris_gagal = excluded.baris_gagal, catatan = excluded.catatan,
+             last_summary = excluded.last_summary, cek_terakhir_at = excluded.cek_terakhir_at,
+             last_synced_at = excluded.last_synced_at, laporan_terakhir_at = excluded.laporan_terakhir_at`,
+        ).run(st.mode ?? "otomatis", st.gerbang_lolos ?? 0, st.last_event_id ?? 0,
+          st.status ?? "menunggu", st.jumlah_gagal ?? 0, st.pesan ?? null,
+          st.baris_gagal ?? null, st.catatan ?? null, st.last_summary ?? null,
+          st.cek_terakhir_at ?? null, st.last_synced_at ?? null, st.laporan_terakhir_at ?? null);
+      }
+      db.exec("DELETE FROM app_settings");
+      const qs = db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)");
+      for (const r of data.app_settings ?? []) qs.run(r.key, r.value ?? null);
+      db.exec("DELETE FROM sso_tautan_pending");
+      const qp = db.prepare(
+        "INSERT OR IGNORE INTO sso_tautan_pending (central_user_id, username, nama, roles, status, pertama_terlihat, terakhir_terlihat) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      );
+      for (const r of data.sso_tautan_pending ?? [])
+        qp.run(r.central_user_id, r.username, r.nama, r.roles ?? null, r.status ?? "PENDING",
+          r.pertama_terlihat ?? null, r.terakhir_terlihat ?? null);
+      break;
+    }
     default:
       throw new Error(`Bagian tidak dikenal: ${nama}`);
   }
@@ -1616,6 +1754,7 @@ const URUTAN_RESTORE = [
   "rentang",
   "nilai",
   "catatan",
+  "sinkronisasi",
 ];
 
 /** Info jumlah baris per bagian (untuk halaman Backup). */
@@ -1636,6 +1775,7 @@ admin.get("/backup/info", (c) => {
       nilai: hitung("SELECT COUNT(*) n FROM nilai"),
       catatan: hitung("SELECT COUNT(*) n FROM catatan_raport"),
       desain: hitung("SELECT COUNT(*) n FROM desain_raport"),
+      sinkronisasi: hitung("SELECT COUNT(*) n FROM siswa_links"),
     },
   });
 });

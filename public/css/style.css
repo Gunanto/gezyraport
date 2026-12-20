@@ -258,3 +258,8 @@ input.hadir-input { width: 64px; text-align: center; }
   .lembar { margin: 0; page-break-after: always; }
   .lembar:last-child { page-break-after: auto; }
 }
+
+/* 1.1.0: pill tautan pusat + pengalih aplikasi */
+.pill-pusat { background:#dbeafe; color:#1e40af; border-radius:999px; padding:0.05rem 0.45rem; font-size:0.72rem; font-weight:600; white-space:nowrap; }
+.pill-nonaktif { background:#fee2e2; color:#991b1b; border-radius:999px; padding:0.05rem 0.45rem; font-size:0.72rem; font-weight:600; white-space:nowrap; }
+.pengalih-aplikasi { max-width:11rem; padding:0.3rem; border-radius:0.4rem; }

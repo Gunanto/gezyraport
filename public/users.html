@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pengguna — GezyRaport</title>
-<link rel="stylesheet" href="/css/style.css?v=20261214a">
+<link rel="stylesheet" href="/css/style.css?v=20261220a">
 </head>
 <body>
 <header class="topbar">
@@ -76,7 +76,7 @@
     </div>
   </div>
 </main>
-<script src="/js/common.js?v=20261214a"></script>
+<script src="/js/common.js?v=20261220a"></script>
 <script>
 let daftarUser = [];
 const AGAMA = ["Islam","Kristen","Katolik","Hindu","Buddha","Konghucu"];
@@ -121,7 +121,7 @@ async function muatUser() {
       : u.role === "siswa" ? esc((u.siswa_nama || "-") + (u.nis ? " (" + u.nis + ")" : ""))
       : "-";
     return `<tr>
-      <td>${esc(u.username)}</td>
+      <td>${esc(u.username)}${pillPusat(u)}</td>
       <td>${esc(ROLE_NAMES[u.role] || u.role)}</td>
       <td>${hub}</td>
       <td>

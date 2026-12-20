@@ -15,6 +15,15 @@ import guruRoutes from "./routes/guru";
 import raportRoutes from "./routes/raport";
 import catatanRoutes from "./routes/catatan";
 import legerRoutes from "./routes/leger";
+import gezyloginRoutes from "./routes/gezylogin";
+import { APP_VERSION } from "./lib/version";
+import { gezyLoginConfig, isIntegrated } from "./lib/sso";
+import {
+  bacaSekolahPusat,
+  mulaiSinkronisasiOtomatis,
+  segarkanSekolahPusatLatar,
+} from "./lib/gezylogin";
+import { siswaTertaut } from "./lib/akses";
 
 const app = new Hono();
 
@@ -32,7 +41,12 @@ app.post("/api/login", async (c) => {
   const u = db
     .query("SELECT * FROM users WHERE username = ?")
     .get(username) as any;
-  if (!u || !(await Bun.password.verify(password, u.password_hash))) {
+  if (
+    !u ||
+    Number(u.aktif ?? 1) === 0 ||
+    u.central_status === "nonaktif" ||
+    !(await Bun.password.verify(password, u.password_hash))
+  ) {
     catatLog(c, "login_gagal", "username atau password salah", {
       username: String(username).slice(0, 64),
     });
@@ -64,9 +78,8 @@ app.get("/api/me", (c) => {
       "SELECT id, nama, is_bk, is_staf, jabatan FROM guru WHERE user_id = ?"
     )
     .get(u.id) as any;
-  const siswa = db
-    .query("SELECT id, nama FROM siswa WHERE user_id = ?")
-    .get(u.id) as any;
+  const tertaut = u.role === "siswa" ? siswaTertaut(db, u.id) : [];
+  const siswa = tertaut[0] ? { id: tertaut[0].id, nama: tertaut[0].nama } : null;
   let wali_kelas: any[] = [];
   let punya_ajar = false;
   if (guru) {
@@ -90,6 +103,9 @@ app.get("/api/me", (c) => {
       punya_ajar,
       siswa_id: siswa?.id ?? null,
       siswa_nama: siswa?.nama ?? null,
+      siswa_tertaut: tertaut,
+      terintegrasi: isIntegrated(gezyLoginConfig()),
+      versi: APP_VERSION,
     },
   });
 });
@@ -104,13 +120,30 @@ app.get("/api/footer", (c) => {
       "SELECT nama_sekolah, footer_baris1, footer_baris2 FROM desain_raport WHERE id = 1"
     )
     .get() as any;
+  const cfg = gezyLoginConfig();
+  const terintegrasi = isIntegrated(cfg);
+  // Mode terintegrasi: nama sekolah tampil + baris pertama footer
+  // dari pusat (cache terakhir; kop cetak Desain Raport tidak
+  // berubah). Mode mandiri: persis seperti semula.
+  if (terintegrasi) segarkanSekolahPusatLatar(db, cfg);
+  const pusat = terintegrasi ? bacaSekolahPusat(db) : null;
+  const namaSekolah = pusat?.name || d?.nama_sekolah || "SMP Negeri 1 Punggur";
   return c.json({
-    nama_sekolah: d?.nama_sekolah || "SMP Negeri 1 Punggur",
+    nama_sekolah: namaSekolah,
     footer_baris1:
-      d?.footer_baris1 || "© 2026 GezyTech App · Dikembangkan oleh PakGun",
-    footer_baris2: d?.footer_baris2 || "GezyRaport — SMP Negeri 1 Punggur",
+      pusat?.footerText ||
+      d?.footer_baris1 ||
+      "© 2026 GezyTech App · Dikembangkan oleh PakGun",
+    footer_baris2: terintegrasi
+      ? `GezyRaport — ${namaSekolah}`
+      : d?.footer_baris2 || "GezyRaport — SMP Negeri 1 Punggur",
+    versi: APP_VERSION,
+    sso_aktif: terintegrasi,
   });
 });
+
+// ---------- SSO + sinkronisasi GezyLogin ----------
+app.route("/", gezyloginRoutes);
 
 // ---------- API routes ----------
 app.route("/api/admin", adminRoutes);
@@ -141,6 +174,9 @@ app.get("/", (c) => new Response(Bun.file("./public/index.html")));
 app.use("/*", serveStatic({ root: "./public" }));
 
 const port = Number(process.env.PORT || 3022);
-console.log(`GezyRaport berjalan di http://localhost:${port}`);
+console.log(`GezyRaport ${APP_VERSION} berjalan di http://localhost:${port}`);
+// Autosync pola keluarga (ketukan + cek 15 menit + paksa 01.00 WIB);
+// mode mandiri tidak memasang penjadwal sama sekali.
+mulaiSinkronisasiOtomatis(() => db);
 
 export default { port, fetch: app.fetch };
