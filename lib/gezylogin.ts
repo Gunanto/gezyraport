@@ -20,6 +20,10 @@
 // pusat BUKAN penonaktifan akun: baris lokal yang belum ada di
 // pusat dibiarkan. Hanya status nonaktif eksplisit / peristiwa
 // user.deactivated / enrolmen tertutup yang menonaktifkan.
+// Orang pusat berstatus nonaktif yang BELUM ada lokal dilewati
+// (tidak ditambah, dicatat di catatan): murid/guru yang sudah
+// keluar sekolah tidak boleh lahir sebagai baris baru di sini.
+// Yang sudah ada lokal tetap ditandai nonaktif seperti biasa.
 // Pusat hanya menyentuh kolom identitas. Flag BK/staf/jabatan,
 // wali kelas, ampuhan, rentang nilai, nilai/catatan, dan desain
 // kop TIDAK ditimpa sinkronisasi.
@@ -890,6 +894,24 @@ export function applySnapshot(
         if (row && row.role === "siswa")
           throw new Error(`Username ${row.username} dipakai akun siswa lokal, tetapi di pusat adalah guru ${s.name}. Ganti username salah satunya, lalu sinkronkan lagi.`);
         const aktif = statusAktif(s.status) ? 1 : 0;
+        if (!row && !aktif) {
+          // Guru pusat nonaktif (mis. sudah keluar/pensiun) yang
+          // belum punya akun lokal: jangan lahirkan akun baru.
+          // Profil guru lokal tanpa akun yang sudah ada tetap
+          // ditandai nonaktif supaya riwayatnya jelas.
+          let profil = db.query("SELECT * FROM guru WHERE central_user_id = ?").get(Number(s.sub)) as any;
+          if (!profil && s.nip)
+            profil = db.query("SELECT * FROM guru WHERE nip = ? AND nip != ''").get(s.nip) as any;
+          if (profil) {
+            if (Number(profil.aktif ?? 1) !== 0) summary.guru.nonaktif++;
+            db.query("UPDATE guru SET central_user_id = ?, central_status = ?, aktif = 0 WHERE id = ?")
+              .run(Number(s.sub), s.status, profil.id);
+            catatan.push(`Guru pusat ${s.name} (${s.username}) berstatus nonaktif di GezyLogin; profil guru lokal "${profil.nama}" ditandai nonaktif, akun baru tidak dibuat.`);
+          } else {
+            catatan.push(`Guru pusat ${s.name} (${s.username}) berstatus nonaktif di GezyLogin dan belum ada di GezyRaport; dilewati, tidak ditambah.`);
+          }
+          return;
+        }
         if (!row) {
           // Belum tertaut & belum dikenal: tampilkan untuk penautan
           // manual pada Simulasi; Terapkan membuat akun baru.
@@ -954,6 +976,15 @@ export function applySnapshot(
         }
         const kelasId = kelasLokalByCentral.get(st.class_id) ?? null;
         const aktif = st.enrolmen_aktif && statusAktif(st.status) ? 1 : 0;
+        if (!row && !statusAktif(st.status)) {
+          // Murid pusat nonaktif (sudah keluar sekolah) yang belum
+          // ada lokal: lewati, jangan ditambah sebagai murid baru.
+          // Kejadian live 21 Des 2026: 4 murid keluar yang sudah
+          // dinonaktifkan di GezyLogin tampil "Murid baru" di
+          // Simulasi sinkronisasi pertama.
+          catatan.push(`Murid pusat ${st.name} (${st.nis ?? st.username}) berstatus nonaktif di GezyLogin dan belum ada di GezyRaport; dilewati, tidak ditambah.`);
+          return;
+        }
         if (!row) {
           detail.murid_belum_tertaut.push({ sub: st.sub, name: st.name, username: st.username, nis: st.nis });
           if (!st.nis)
@@ -971,6 +1002,7 @@ export function applySnapshot(
           if (st.enrolmen_aktif) {
             db.query("UPDATE siswa SET nama = ?, nis = COALESCE(?, nis), kelas_id = COALESCE(?, kelas_id), central_user_id = ?, central_status = ?, aktif = ? WHERE id = ?")
               .run(st.name, st.nis, kelasId, Number(st.sub), st.status, aktif, row.id);
+            if (!aktif && Number(row.aktif ?? 1) !== 0) summary.murid.nonaktif++;
           } else {
             db.query("UPDATE siswa SET central_user_id = ?, central_status = ?, aktif = 0 WHERE id = ?")
               .run(Number(st.sub), st.status, row.id);
@@ -1002,26 +1034,35 @@ export function applySnapshot(
             db.query("UPDATE users SET central_user_id = ? WHERE id = ?").run(Number(st.sub), akun.id);
           }
         }
-        if (!akun) {
+        if (!akun && statusAktif(st.status)) {
           const info: any = db.query(
             "INSERT INTO users (username, password_hash, role, created_at, aktif, central_user_id, central_status, central_roles) VALUES (?, ?, 'siswa', datetime('now'), ?, ?, ?, '[\"murid\"]')",
           ).run(st.username, opts.hashBaru, aktif, Number(st.sub), st.status);
           akun = { id: Number(info.lastInsertRowid) };
-        } else {
+        } else if (akun) {
           db.query("UPDATE users SET central_status = ?, aktif = ? WHERE id = ?").run(st.status, aktif, akun.id);
           if (!aktif) db.query("DELETE FROM sessions WHERE user_id = ?").run(akun.id);
         }
-        db.query(
-          "INSERT INTO siswa_links (user_id, siswa_id, jenis) VALUES (?, ?, 'murid') ON CONFLICT(user_id, siswa_id) DO UPDATE SET jenis = 'murid'",
-        ).run(akun.id, row.id);
-        userLokalBySub.set(st.sub, Number(akun.id));
+        // Murid nonaktif yang baris siswanya sudah ada lokal tetapi
+        // akunnya belum: baris siswa di atas sudah ditandai
+        // nonaktif; akun login baru tidak dibuatkan.
+        if (akun) {
+          db.query(
+            "INSERT INTO siswa_links (user_id, siswa_id, jenis) VALUES (?, ?, 'murid') ON CONFLICT(user_id, siswa_id) DO UPDATE SET jenis = 'murid'",
+          ).run(akun.id, row.id);
+          userLokalBySub.set(st.sub, Number(akun.id));
+        }
       });
     }
 
     // ----- Akun ortu + tautan anak (parents[] profil murid) -----
     const ortuAnak = new Map<string, { parent: CentralParent; anakSub: string[] }>();
     for (const st of snap.students) {
-      if (!st.enrolmen_aktif || !st.profil_ok) continue;
+      // Hanya anak yang baris siswanya benar-benar ada lokal
+      // sesudah putaran murid: murid nonaktif baru yang dilewati
+      // (atau baris murid yang gagal) tidak boleh melahirkan akun
+      // ortu yatim / memangkas tautan ortu yang sudah ada.
+      if (!st.enrolmen_aktif || !st.profil_ok || !siswaLokalBySub.has(st.sub)) continue;
       for (const p of st.parents) {
         const e = ortuAnak.get(p.sub) ?? { parent: p, anakSub: [] };
         e.anakSub.push(st.sub);
@@ -1054,6 +1095,12 @@ export function applySnapshot(
           }
         }
         const aktif = statusAktif(p.status) ? 1 : 0;
+        if (!akun && !aktif) {
+          // Ortu pusat nonaktif yang belum punya akun lokal:
+          // lewati, jangan lahirkan akun baru.
+          catatan.push(`Orang tua pusat ${p.name} (${p.username}) berstatus nonaktif di GezyLogin dan belum ada di GezyRaport; dilewati, tidak ditambah.`);
+          return;
+        }
         if (!akun) {
           detail.ortu_belum_tertaut.push({ sub: p.sub, name: p.name, username: p.username });
           const info: any = db.query(
