@@ -692,6 +692,54 @@ function statusAktif(status: string): boolean {
 }
 
 /**
+ * Pesan Baris Gagal bentrok tautan guru: sebutkan baris lokal persisnya
+ * (username lokal, nama guru lokal, akun pusat pemegang tautan) dan jalur
+ * pencocokannya, supaya admin tahu baris mana yang dilepas tautannya.
+ * Pola GezyDafnil 1.1.4 — kejadian live di sana: guru pusat bentrok lewat
+ * NIP pusat yang berbeda dari username, dan pesan lama tidak menyebut
+ * baris lokal mana pun sehingga tidak bisa dibetulkan. Dipakai jalur
+ * Simulasi maupun Terapkan (applySnapshot yang sama, simulasi rollback).
+ */
+export function pesanBentrokTautanGuru(
+  t: { name: string; username: string; nip: string | null },
+  lama: { username: string; central_user_id: number | null },
+  namaLokal: string | null | undefined,
+  jalur: string,
+): string {
+  const nipPusat = t.nip && t.nip !== t.username ? `, NIP pusat ${t.nip}` : "";
+  const nama = namaLokal ? ` (nama guru lokal ${namaLokal})` : "";
+  return (
+    `Guru pusat ${t.name} (username ${t.username}${nipPusat}) bentrok dengan ` +
+    `baris lokal username "${lama.username}"${nama} yang sudah tertaut ke akun ` +
+    `GezyLogin lain (akun pusat #${lama.central_user_id}), cocok lewat ${jalur}. ` +
+    `Tidak diubah — lepas tautan baris lokal "${lama.username}" di menu ` +
+    `Pengguna (tombol Lepas tautan), lalu sinkronkan lagi.`
+  );
+}
+
+/**
+ * Pesan Baris Gagal bentrok tautan akun murid/ortu: baris lokal persisnya
+ * (username lokal, nama lokal bila dikenal, akun pusat pemegang tautan)
+ * + jalur cocoknya, dengan jalan keluar yang sama (Lepas tautan).
+ */
+export function pesanBentrokTautanAkun(
+  t: { name: string; username: string },
+  lama: { username: string; central_user_id: number | null },
+  namaLokal: string | null | undefined,
+  jalur: string,
+  sebutanPusat: string,
+): string {
+  const nama = namaLokal ? ` (nama lokal ${namaLokal})` : "";
+  return (
+    `${sebutanPusat} pusat ${t.name} (username ${t.username}) bentrok dengan ` +
+    `baris lokal username "${lama.username}"${nama} yang sudah tertaut ke akun ` +
+    `GezyLogin lain (akun pusat #${lama.central_user_id}), cocok lewat ${jalur}. ` +
+    `Tidak diubah — lepas tautan baris lokal "${lama.username}" di menu ` +
+    `Pengguna (tombol Lepas tautan), lalu sinkronkan lagi.`
+  );
+}
+
+/**
  * Terapkan snapshot pusat ke database lokal. Setiap baris dalam
  * savepoint sendiri (Baris Gagal per baris). `simulasi: true`
  * membungkus semuanya dalam transaksi yang di-rollback.
@@ -798,21 +846,47 @@ export function applySnapshot(
       if (!peran || peran === "siswa") { stafDilewati++; continue; }
       coba("guru", s.username, () => {
         const cocok = new Map<number, any>();
+        const jalurCocok = new Map<number, string>();
         const byCentral = db.query("SELECT * FROM users WHERE central_user_id = ?").get(Number(s.sub)) as any;
-        if (byCentral) cocok.set(Number(byCentral.id), byCentral);
+        if (byCentral) {
+          cocok.set(Number(byCentral.id), byCentral);
+          jalurCocok.set(Number(byCentral.id), `akun pusat #${s.sub}`);
+        }
         if (s.nip) {
           const byNip = db.query(
             "SELECT u.* FROM guru g JOIN users u ON u.id = g.user_id WHERE g.nip = ? AND g.nip != ''",
           ).all(s.nip) as any[];
-          for (const r of byNip) cocok.set(Number(r.id), r);
+          for (const r of byNip) {
+            if (!cocok.has(Number(r.id))) {
+              cocok.set(Number(r.id), r);
+              jalurCocok.set(Number(r.id), `NIP pusat ${s.nip}`);
+            }
+          }
         }
         const byUsername = db.query("SELECT * FROM users WHERE username = ?").get(s.username) as any;
-        if (byUsername) cocok.set(Number(byUsername.id), byUsername);
-        if (cocok.size > 1)
-          throw new Error(`Guru pusat ${s.name} (${s.username}) cocok ke lebih dari satu akun lokal (NIP/username berbeda orang). Betulkan NIP/username lokalnya, lalu sinkronkan lagi.`);
+        if (byUsername && !cocok.has(Number(byUsername.id))) {
+          cocok.set(Number(byUsername.id), byUsername);
+          jalurCocok.set(Number(byUsername.id), `username pusat ${s.username}`);
+        }
+        if (cocok.size > 1) {
+          const daftar = [...cocok.values()]
+            .map((r) => `"${r.username}" (cocok lewat ${jalurCocok.get(Number(r.id))}${r.central_user_id != null ? `, tertaut akun pusat #${r.central_user_id}` : ", belum tertaut"})`)
+            .join(" dan ");
+          throw new Error(
+            `Guru pusat ${s.name} (username ${s.username}${s.nip && s.nip !== s.username ? `, NIP pusat ${s.nip}` : ""}) cocok ke lebih dari satu akun lokal: ${daftar}. ` +
+            `Tidak diubah — betulkan NIP/username baris lokal yang salah (atau lepas tautannya di menu Pengguna bila tertaut ke akun pusat lain), lalu sinkronkan lagi.`,
+          );
+        }
         let row = [...cocok.values()][0] ?? null;
-        if (row && row.central_user_id != null && String(row.central_user_id) !== s.sub)
-          throw new Error(`Akun lokal ${row.username} sudah tertaut ke akun GezyLogin lain, bukan ${s.name}. Lepaskan tautannya dulu bila memang salah.`);
+        if (row && row.central_user_id != null && String(row.central_user_id) !== s.sub) {
+          const guruLokal = db.query("SELECT nama FROM guru WHERE user_id = ?").get(row.id) as any;
+          throw new Error(pesanBentrokTautanGuru(
+            s,
+            { username: row.username, central_user_id: Number(row.central_user_id) },
+            guruLokal?.nama,
+            jalurCocok.get(Number(row.id)) ?? `username pusat ${s.username}`,
+          ));
+        }
         if (row && row.role === "siswa")
           throw new Error(`Username ${row.username} dipakai akun siswa lokal, tetapi di pusat adalah guru ${s.name}. Ganti username salah satunya, lalu sinkronkan lagi.`);
         const aktif = statusAktif(s.status) ? 1 : 0;
@@ -866,8 +940,17 @@ export function applySnapshot(
           row = db.query("SELECT * FROM siswa WHERE nis = ? AND central_user_id IS NULL").get(st.nis) as any;
         if (!row && st.nis) {
           const bentrok = db.query("SELECT * FROM siswa WHERE nis = ?").get(st.nis) as any;
-          if (bentrok)
-            throw new Error(`NIS ${st.nis} (${st.name}) sudah dipakai murid lokal ${bentrok.nama} yang tertaut ke akun pusat lain. Betulkan NIS-nya, lalu sinkronkan lagi.`);
+          if (bentrok) {
+            const pemegang = bentrok.central_user_id != null
+              ? (db.query("SELECT username FROM users WHERE central_user_id = ?").get(bentrok.central_user_id) as any)
+              : null;
+            throw new Error(
+              `Murid pusat ${st.name} (username ${st.username}, NIS pusat ${st.nis}) bentrok dengan ` +
+              `baris lokal siswa "${bentrok.nama}" (NIS ${bentrok.nis}) yang sudah tertaut ke akun ` +
+              `GezyLogin lain (akun pusat #${bentrok.central_user_id}${pemegang ? `, username lokal "${pemegang.username}"` : ""}), cocok lewat NIS pusat ${st.nis}. ` +
+              `Tidak diubah — ${pemegang ? `lepas tautan baris lokal "${pemegang.username}" di menu Pengguna (tombol Lepas tautan) bila memang salah taut, atau betulkan NIS-nya` : "betulkan NIS-nya"}, lalu sinkronkan lagi.`,
+            );
+          }
         }
         const kelasId = kelasLokalByCentral.get(st.class_id) ?? null;
         const aktif = st.enrolmen_aktif && statusAktif(st.status) ? 1 : 0;
@@ -901,8 +984,18 @@ export function applySnapshot(
         if (!akun) {
           const kandidat = db.query("SELECT * FROM users WHERE username = ?").get(st.username) as any;
           if (kandidat) {
-            if (kandidat.central_user_id != null && String(kandidat.central_user_id) !== st.sub)
-              throw new Error(`Username ${st.username} sudah tertaut ke akun GezyLogin lain.`);
+            if (kandidat.central_user_id != null && String(kandidat.central_user_id) !== st.sub) {
+              const siswaLokal = db.query(
+                "SELECT s.nama FROM siswa_links l JOIN siswa s ON s.id = l.siswa_id WHERE l.user_id = ? ORDER BY l.siswa_id LIMIT 1",
+              ).get(kandidat.id) as any;
+              throw new Error(pesanBentrokTautanAkun(
+                st,
+                { username: kandidat.username, central_user_id: Number(kandidat.central_user_id) },
+                siswaLokal?.nama,
+                `username pusat ${st.username}`,
+                "Murid",
+              ));
+            }
             if (kandidat.role !== "siswa")
               throw new Error(`Username ${st.username} dipakai akun ${kandidat.role} lokal, tetapi di pusat adalah murid ${st.name}.`);
             akun = kandidat;
@@ -941,8 +1034,18 @@ export function applySnapshot(
         if (!akun) {
           const kandidat = db.query("SELECT * FROM users WHERE username = ?").get(p.username) as any;
           if (kandidat) {
-            if (kandidat.central_user_id != null && String(kandidat.central_user_id) !== p.sub)
-              throw new Error(`Username ${p.username} sudah tertaut ke akun GezyLogin lain.`);
+            if (kandidat.central_user_id != null && String(kandidat.central_user_id) !== p.sub) {
+              const anakLokal = db.query(
+                "SELECT s.nama FROM siswa_links l JOIN siswa s ON s.id = l.siswa_id WHERE l.user_id = ? ORDER BY l.siswa_id LIMIT 1",
+              ).get(kandidat.id) as any;
+              throw new Error(pesanBentrokTautanAkun(
+                p,
+                { username: kandidat.username, central_user_id: Number(kandidat.central_user_id) },
+                anakLokal?.nama ? `orang tua dari ${anakLokal.nama}` : null,
+                `username pusat ${p.username}`,
+                "Orang tua",
+              ));
+            }
             if (kandidat.role !== "siswa")
               throw new Error(`Username ${p.username} dipakai akun ${kandidat.role} lokal, tetapi di pusat adalah orang tua ${p.name}.`);
             akun = kandidat;

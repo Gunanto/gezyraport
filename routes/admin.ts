@@ -12,9 +12,10 @@ admin.use(requireRole("admin"));
 /* Saklar kelola lokal pusat (1.1.0): bila pusat menetapkan
    Baca-saja, mutasi master pengguna/guru/siswa/kelas ditolak 403.
    Yang tetap boleh: reset sandi, nonaktifkan (DELETE menjadi
-   nonaktif), flag lokal guru (BK/staf/jabatan), wali kelas,
-   agama/jenis kelamin siswa, ampuhan, mapel, desain kop, backup.
-   Mode mandiri: saklar selalu Aktif, perilaku lama persis. */
+   nonaktif), lepas tautan SSO (tuas darurat admin, pola
+   GezyDafnil 1.1.3), flag lokal guru (BK/staf/jabatan), wali
+   kelas, agama/jenis kelamin siswa, ampuhan, mapel, desain kop,
+   backup. Mode mandiri: saklar selalu Aktif, perilaku lama persis. */
 const MASTER_POLA = [/^\/users(\/|$)/, /^\/kelas(\/|$)/, /^\/siswa(\/|$)/, /^\/guru(\/|$)/];
 admin.use(async (c, next) => {
   if (c.req.method === "GET" || kelolaMasterLokalAktif(db, gezyLoginConfig()))
@@ -22,6 +23,8 @@ admin.use(async (c, next) => {
   const path = c.req.path.replace(/^\/api\/admin/, "");
   if (!MASTER_POLA.some((r) => r.test(path))) return next();
   if (/^\/guru\/\d+\/ajar$/.test(path)) return next(); // ampuhan lokal
+  if (c.req.method === "POST" && /^\/users\/\d+\/lepas-tautan$/.test(path))
+    return next(); // lepas tautan SSO tetap boleh saat baca-saja
   if (c.req.method === "DELETE") return next(); // nonaktifkan tetap boleh
   if (c.req.method === "PUT") {
     const body = await c.req.json().catch(() => ({}));
@@ -44,7 +47,7 @@ admin.use(async (c, next) => {
   return c.json(
     {
       error:
-        "Kelola pengguna & kelas lokal sedang Baca-saja dari GezyLogin. Ubah data master di Panel Admin GezyLogin, lalu sinkronkan. Reset sandi dan nonaktifkan tetap boleh di sini.",
+        "Kelola pengguna & kelas lokal sedang Baca-saja dari GezyLogin. Ubah data master di Panel Admin GezyLogin, lalu sinkronkan. Reset sandi, nonaktifkan, dan lepas tautan SSO tetap boleh di sini.",
     },
     403,
   );
@@ -60,8 +63,8 @@ function hapusJadiNonaktif(tertautPusat: boolean): boolean {
 admin.get("/users", (c) => {
   const q = (c.req.query("q") || "").trim();
   const sql = `SELECT u.id, u.username, u.role, u.created_at,
-              u.central_user_id, u.aktif,
-              g.id AS guru_id, g.nama AS guru_nama,
+              u.central_user_id, u.central_status, u.admin_dari_pusat, u.aktif,
+              g.id AS guru_id, g.nama AS guru_nama, g.nip AS guru_nip,
               s.id AS siswa_id, s.nama AS siswa_nama, s.nis
        FROM users u
        LEFT JOIN guru g ON g.user_id = u.id
@@ -168,6 +171,53 @@ admin.put("/users/:id", async (c) => {
   }
   catatLog(c, "ubah_pengguna", `id ${id}`);
   return c.json({ ok: true });
+});
+
+/* Lepas tautan SSO pengguna lokal (admin saja, pola GezyDafnil
+   1.1.3): membetulkan Baris Gagal sinkronisasi "sudah tertaut ke
+   akun GezyLogin lain" — sesudah dilepas, sinkronisasi berikutnya
+   menautkan baris lokal ini ke akun pusat yang benar. Yang dilepas:
+   tautan pusat akun (central id + status + peran pusat + penanda
+   admin titipan), tautan pusat profil guru/siswa pemegang akun
+   pusat yang sama, dan tautan turunan pusat ke siswa (jenis
+   murid/ortu; tautan manual tetap). Sesi pengguna itu dicabut;
+   peran lokal tidak diubah (admin titipan yang dilepas menjadi
+   admin lokal biasa). Tetap boleh saat master baca-saja, seperti
+   reset sandi/nonaktifkan (pengecualian di middleware di atas).
+   Tanpa migrasi: kolom tautan sudah ada sejak 1.1.0. */
+admin.post("/users/:id/lepas-tautan", (c) => {
+  const id = Number(c.req.param("id"));
+  const target = db.query("SELECT * FROM users WHERE id = ?").get(id) as any;
+  if (!target) return c.json({ error: "Pengguna tidak ditemukan" }, 404);
+  if (target.central_user_id == null)
+    return c.json({ error: "Akun itu tidak tertaut ke GezyLogin." }, 409);
+  const centralLama = Number(target.central_user_id);
+  const lepas = db.transaction(() => {
+    const r = db
+      .query(
+        "UPDATE users SET central_user_id = NULL, central_status = NULL, central_roles = NULL, admin_dari_pusat = 0 WHERE id = ? AND central_user_id = ?",
+      )
+      .run(id, centralLama);
+    if (r.changes !== 1) return false;
+    db.query(
+      "UPDATE guru SET central_user_id = NULL, central_status = NULL WHERE user_id = ? AND central_user_id = ?",
+    ).run(id, centralLama);
+    db.query(
+      "UPDATE siswa SET central_user_id = NULL, central_status = NULL WHERE central_user_id = ?",
+    ).run(centralLama);
+    db.query(
+      "DELETE FROM siswa_links WHERE user_id = ? AND jenis IN ('murid', 'ortu')",
+    ).run(id);
+    db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
+    return true;
+  });
+  if (!lepas())
+    return c.json({ error: "Tautan akun itu baru saja berubah. Muat ulang daftar pengguna." }, 409);
+  catatLog(c, "lepas_tautan_sso", `${target.username} (akun pusat #${centralLama})`);
+  return c.json({
+    ok: true,
+    pesan: `Tautan GezyLogin ${target.username} dilepas dan sesinya dicabut. Jalankan Terapkan Sinkronisasi di menu Sinkronisasi GezyLogin untuk menautkannya ke akun pusat yang benar.`,
+  });
 });
 
 admin.delete("/users/:id", (c) => {

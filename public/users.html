@@ -121,12 +121,16 @@ async function muatUser() {
     const hub = u.role === "guru" ? esc(u.guru_nama || "-")
       : u.role === "siswa" ? esc((u.siswa_nama || "-") + (u.nis ? " (" + u.nis + ")" : ""))
       : "-";
+    const tautan = u.central_user_id
+      ? ` <span class="muted">· Tertaut pusat (akun pusat #${u.central_user_id})${u.admin_dari_pusat ? " · admin dari pusat (app_admin)" : ""}${u.central_status === "nonaktif" ? " · nonaktif di pusat" : ""}</span>`
+      : ` <span class="muted">· lokal</span>`;
     return `<tr>
-      <td>${esc(u.username)}${pillPusat(u)}</td>
+      <td>${esc(u.username)}${pillPusat(u)}${tautan}</td>
       <td>${esc(ROLE_NAMES[u.role] || u.role)}</td>
       <td>${hub}</td>
       <td>
         <button class="btn small" onclick="mulaiEdit(${u.id})">Ubah</button>
+        ${u.central_user_id ? `<button class="btn small" onclick="lepasTautan(${u.id}, '${esc(u.username)}', this)">Lepas tautan</button>` : ""}
         <button class="btn small red" onclick="hapus(${u.id}, '${esc(u.username)}')">Hapus</button>
       </td>
     </tr>`;
@@ -164,6 +168,23 @@ function resetForm() {
   document.getElementById("btnSimpan").textContent = "Tambah";
   document.getElementById("btnBatal").classList.add("hidden");
   toggleFields();
+}
+
+async function lepasTautan(id, username, btn) {
+  // Konfirmasi dua langkah: klik pertama mempersenjatai tombol (tetap
+  // bisa diklik), klik kedua benar-benar melepas tautan SSO.
+  if (btn.dataset.siap !== "1") {
+    btn.dataset.siap = "1";
+    btn.textContent = `Yakin lepas tautan ${username}? Klik lagi`;
+    btn.classList.add("red");
+    setTimeout(() => { if (btn.isConnected) { btn.dataset.siap = ""; btn.textContent = "Lepas tautan"; btn.classList.remove("red"); } }, 8000);
+    return;
+  }
+  btn.disabled = true;
+  const r = await api(`/api/admin/users/${id}/lepas-tautan`, { method: "POST", body: "{}" });
+  if (r.ok) showMsg("msg", r.data.pesan, "ok");
+  else showMsg("msg", (r.data && r.data.error) || "Gagal melepas tautan", "error");
+  muatUser();
 }
 
 async function hapus(id, username) {

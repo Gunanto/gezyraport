@@ -205,4 +205,9 @@ anaknya. Admin/superadmin pusat murni masuk antrean tautan manual.
 Pusat hanya menyentuh kolom identitas; flag BK/staf/jabatan, wali
 kelas, ampuhan, rentang nilai, nilai/catatan, dan desain kop tetap
 lokal. Saklar "Kelola pengguna & kelas lokal" dari pusat: Baca-saja
-menolak mutasi master (reset sandi + nonaktifkan tetap boleh).
+menolak mutasi master (reset sandi, nonaktifkan, dan lepas tautan SSO
+tetap boleh). Bila Baris Gagal menyebut baris lokal sudah tertaut ke
+akun GezyLogin lain, admin melepas tautan baris itu di menu
+**Pengguna** (tombol **Lepas tautan**, konfirmasi dua langkah; sesi
+pengguna itu dicabut dan tercatat di Log Aktivitas), lalu menjalankan
+Terapkan Sinkronisasi lagi.

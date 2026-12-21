@@ -297,7 +297,7 @@ describe("server mode mandiri (env kosong = perilaku lama)", () => {
 
   test("footer versi + SSO tidak ditawarkan", async () => {
     const f = await (await fetch(`http://127.0.0.1:${port}/api/footer`)).json();
-    expect(f.versi).toBe("1.1.1");
+    expect(f.versi).toBe("1.1.2");
     expect(f.sso_aktif).toBe(false);
     expect(f.nama_sekolah).toBe("SMP Lokal");
     const sso = await fetch(`http://127.0.0.1:${port}/auth/sso/start`);
