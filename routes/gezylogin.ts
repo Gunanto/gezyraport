@@ -56,7 +56,7 @@ function halamanGalat(c: any, judul: string, pesan: string, status = 403) {
   return c.html(
     `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(judul)} — GezyRaport</title><link rel="stylesheet" href="/css/style.css"></head>
+<title>${esc(judul)} — GezyRaport</title><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261221a"><link rel="stylesheet" href="/css/style.css"></head>
 <body><div class="login-wrap"><div class="login-card">
 <h1>🎓 GezyRaport</h1><h2>${esc(judul)}</h2><p>${esc(pesan)}</p>
 <p><a class="btn gold" href="/login.html">Ke halaman masuk</a></p>

@@ -297,11 +297,15 @@ describe("server mode mandiri (env kosong = perilaku lama)", () => {
 
   test("footer versi + SSO tidak ditawarkan", async () => {
     const f = await (await fetch(`http://127.0.0.1:${port}/api/footer`)).json();
-    expect(f.versi).toBe("1.1.0");
+    expect(f.versi).toBe("1.1.1");
     expect(f.sso_aktif).toBe(false);
     expect(f.nama_sekolah).toBe("SMP Lokal");
     const sso = await fetch(`http://127.0.0.1:${port}/auth/sso/start`);
     expect(sso.status).toBe(404);
+    const fav = await fetch(`http://127.0.0.1:${port}/favicon.svg`);
+    expect(fav.status).toBe(200);
+    expect(fav.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await fav.text()).toContain('fill="#e11d48"');
   });
 
   test("login lokal + CRUD master + raport BK murni & wali non-mengajar", async () => {
