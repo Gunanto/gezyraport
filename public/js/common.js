@@ -104,6 +104,15 @@ async function api(path, opts = {}) {
   return { ok: res.ok, status: res.status, data };
 }
 
+const IKON_MENU = {
+  "/": "🏠", "/users.html": "👥", "/guru.html": "👨‍🏫", "/kelas.html": "🏫",
+  "/siswa.html": "🧑‍🎓", "/mapel.html": "📚", "/desain.html": "🎨",
+  "/leger.html": "📊", "/cetak-kelas.html": "🖨️", "/backup.html": "💾",
+  "/log.html": "📋", "/sinkronisasi.html": "🔄", "/raport.html": "📄",
+  "/rentang.html": "📏", "/nilai.html": "✏️", "/wali.html": "🧑‍🏫",
+  "/bk.html": "🧠",
+};
+
 function buildNav(user) {
   const nav = document.getElementById("nav");
   if (!nav) return;
@@ -111,10 +120,47 @@ function buildNav(user) {
   const here = location.pathname;
   nav.innerHTML = items
     .map(([label, href]) =>
-      `<a href="${href}" class="${here === href || (href === "/" && here === "/index.html") ? "active" : ""}">${esc(label)}</a>`
+      `<a href="${href}" class="${here === href || (href === "/" && here === "/index.html") ? "active" : ""}"><span class="ikon-menu" aria-hidden="true">${IKON_MENU[href] || "•"}</span><span class="label-menu">${esc(label)}</span></a>`
     )
     .join("");
 }
+
+/* ---- Tema gelap/terang (1.2.0): tombol ikon di header, tersimpan
+ *  localStorage, awal mengikuti prefers-color-scheme (skrip anti-kedip
+ *  di <head> tiap halaman). Halaman tanpa header (login) dapat tombol
+ *  melayang pojok kanan atas. ---- */
+function pasangTombolTema() {
+  if (document.getElementById("tombol-tema")) return;
+  const tombol = document.createElement("button");
+  tombol.type = "button";
+  tombol.id = "tombol-tema";
+  tombol.className = "btn small tombol-tema";
+  const segarkan = () => {
+    const gelap = document.documentElement.dataset.theme === "dark";
+    tombol.textContent = gelap ? "☀️" : "🌙";
+    tombol.title = gelap ? "Mode terang" : "Mode gelap";
+    tombol.setAttribute("aria-label", tombol.title);
+    tombol.setAttribute("aria-pressed", String(gelap));
+  };
+  tombol.addEventListener("click", () => {
+    const gelap = document.documentElement.dataset.theme === "dark";
+    if (gelap) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = "dark";
+    try { localStorage.setItem("gezyraport-tema", gelap ? "terang" : "gelap"); } catch (e) { /* abaikan */ }
+    segarkan();
+  });
+  segarkan();
+  const bar = document.querySelector(".topbar");
+  if (bar) {
+    const keluarBtn = document.getElementById("btnLogout");
+    if (keluarBtn) bar.insertBefore(tombol, keluarBtn);
+    else bar.appendChild(tombol);
+  } else {
+    tombol.classList.add("tombol-tema-melayang");
+    document.body.appendChild(tombol);
+  }
+}
+pasangTombolTema();
 
 async function requireLogin(roles) {
   const r = await api("/api/me");
@@ -192,9 +238,10 @@ async function buildFooter() {
   if (document.querySelector(".global-footer")) return;
   const el = document.createElement("footer");
   el.className = "global-footer";
+  const sub = [baris2, versi ? "Versi " + versi : ""].filter(Boolean).join(" · ");
   el.innerHTML =
     "<div>" + esc(baris1).replace(/PakGun/g, "<b>PakGun</b>") + "</div>" +
-    (baris2 ? '<div class="foot-sub">' + esc(baris2) + (versi ? " · Versi " + esc(versi) : "") + "</div>" : "");
+    (sub ? '<div class="foot-sub">' + esc(sub) + "</div>" : "");
   document.body.appendChild(el);
 }
 buildFooter();
