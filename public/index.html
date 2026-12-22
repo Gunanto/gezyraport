@@ -6,7 +6,7 @@
 <title>Beranda — GezyRaport</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261221a">
 <script>try{var t=localStorage.getItem("gezyraport-tema");if(t==="gelap"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.dataset.theme="dark"}catch(e){}</script>
-<link rel="stylesheet" href="/css/style.css?v=20261222a">
+<link rel="stylesheet" href="/css/style.css?v=20261222b">
 </head>
 <body>
 <header class="topbar">
@@ -56,11 +56,17 @@ const MENU_DETAIL = {
     if (r.ok) {
       const s = r.data;
       const fmt = (n) => Number(n || 0).toLocaleString("id-ID");
+      if (s.periode) {
+        document.getElementById("periodeInfo").textContent =
+          `Periode aktif: Semester ${s.periode.semester} ${s.periode.tahun_ajaran} · hitungan di bawah hanya yang aktif pada periode ini.`;
+      }
       document.getElementById("rekapGrid").innerHTML = [
-        ["👨‍🏫", "Guru", s.guru, "/guru.html"],
-        ["🧑‍🎓", "Siswa", s.siswa, "/siswa.html"],
-        ["🏫", "Kelas", s.kelas, "/kelas.html"],
-        ["📚", "Mata Pelajaran", s.mapel, "/mapel.html"],
+        ["👨‍🏫", "Guru aktif", s.guru, "/guru.html"],
+        ["🧑‍🎓", "Siswa aktif", s.siswa, "/siswa.html"],
+        ["🏫", "Kelas aktif", s.kelas, "/kelas.html"],
+        ["📚", "Mapel aktif", s.mapel, "/mapel.html"],
+        ["✏️", "Nilai terisi periode ini", s.nilai, "/nilai.html"],
+        ["📝", "Catatan raport periode ini", s.catatan, "/wali.html"],
       ].map(([icon, label, angka, href]) =>
         `<a class="stat-card" href="${href}">
           <div class="icon">${icon}</div>

@@ -9,8 +9,8 @@ import { APP_VERSION } from "../lib/version";
 const root = join(import.meta.dir, "..");
 
 describe("favicon GezyRaport", () => {
-  test("versi 1.2.0 sinkron package.json", () => {
-    expect(APP_VERSION).toBe("1.2.0");
+  test("versi 1.2.1 sinkron package.json", () => {
+    expect(APP_VERSION).toBe("1.2.1");
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     expect(pkg.version).toBe(APP_VERSION);
   });

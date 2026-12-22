@@ -5,6 +5,7 @@ import { parseCSV, csvField, validTanggalISO, nisExcel, normalisasiNIS, periodeA
 import { existsSync, mkdirSync, unlinkSync, readdirSync } from "node:fs";
 import { gezyLoginConfig } from "../lib/sso";
 import { kelolaMasterLokalAktif } from "../lib/gezylogin";
+import { hitungStatistikDasbor } from "../lib/dasbor";
 
 const admin = new Hono();
 admin.use(requireRole("admin"));
@@ -672,16 +673,9 @@ admin.post("/siswa/import", async (c) => {
 
 /* ================= STATISTIK ================= */
 
-/** Rekap jumlah data untuk dashboard admin. */
-admin.get("/statistik", (c) => {
-  const hitung = (sql: string) => (db.query(sql).get() as any).n as number;
-  return c.json({
-    guru: hitung("SELECT COUNT(*) n FROM guru"),
-    siswa: hitung("SELECT COUNT(*) n FROM siswa"),
-    kelas: hitung("SELECT COUNT(*) n FROM kelas"),
-    mapel: hitung("SELECT COUNT(*) n FROM mapel WHERE aktif=1"),
-  });
-});
+/** Rekap jumlah data untuk dashboard admin: hanya yang aktif pada
+ * periode berjalan (lib/dasbor, 1.2.1 pola GezyAsko 0.2.1). */
+admin.get("/statistik", (c) => c.json(hitungStatistikDasbor(db)));
 
 /* ================= GURU ================= */
 

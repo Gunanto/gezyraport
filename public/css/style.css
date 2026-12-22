@@ -340,3 +340,22 @@ label.field input,label.field select,label.field textarea{font-weight:400;margin
  .container{margin:0;width:100%;max-width:100%;padding:0}
  body{background:#fff;color:#222}
 }
+
+/* ===== 1.2.1 kartu dasbor warna-warni teks tengah (pola GezyAsko 0.2.1) =====
+   Gradasi biru/hijau/oranye/ungu/pink/toska berputar tiap 6 kartu,
+   teks putih di tengah terbaca di tema gelap/terang; HP 2 kolom.
+   Menggantikan tampilan .stat-card polos di atas untuk dasbor. */
+.stat-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border:none;border-radius:14px;padding:18px 12px;text-align:center;color:#fff;box-shadow:0 4px 14px rgba(15,23,42,.18)}
+.stat-card:nth-child(6n+1){background:linear-gradient(135deg,#2563eb,#1d4ed8)}
+.stat-card:nth-child(6n+2){background:linear-gradient(135deg,#059669,#047857)}
+.stat-card:nth-child(6n+3){background:linear-gradient(135deg,#d97706,#b45309)}
+.stat-card:nth-child(6n+4){background:linear-gradient(135deg,#7c3aed,#6d28d9)}
+.stat-card:nth-child(6n+5){background:linear-gradient(135deg,#db2777,#be185d)}
+.stat-card:nth-child(6n+6){background:linear-gradient(135deg,#0891b2,#0e7490)}
+.stat-card:hover{border-color:transparent;box-shadow:0 6px 18px rgba(15,23,42,.25)}
+.stat-card .icon{font-size:26px;background:rgba(255,255,255,.22);border-radius:999px;width:52px;height:52px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.stat-card .angka{font-size:30px;line-height:1.1;color:#fff;margin:0}
+.stat-card .label{color:rgba(255,255,255,.92);font-weight:600;font-size:.92rem}
+@media(max-width:768px){.stat-grid{grid-template-columns:repeat(2,1fr)}}
+@media print{.stat-card{box-shadow:none}}
