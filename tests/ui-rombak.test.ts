@@ -17,8 +17,8 @@ describe("rombak UI 1.2.0", () => {
       const s = readFileSync(join(PUB, f), "utf8");
       expect(s, f).toContain('localStorage.getItem("gezyraport-tema")');
       expect(s, f).toContain("prefers-color-scheme: dark");
-      expect(s, f).toContain("/css/style.css?v=20261223b");
-      expect(s, f).toContain("/js/common.js?v=20261223b");
+      expect(s, f).toContain("/css/style.css?v=20261223c");
+      expect(s, f).toContain("/js/common.js?v=20261223c");
       expect(s, f).toContain('rel="icon"');
     }
   });

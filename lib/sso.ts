@@ -30,6 +30,7 @@
 // untuk mode mandiri; akun ortu pusat terpisah, tertaut anaknya.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { normalisasiPicture } from "./foto-pusat";
 
 export type PeranLokal = "admin" | "guru" | "siswa";
 
@@ -83,6 +84,11 @@ export interface GezyLoginUser {
   username: string;
   name: string;
   roles: string[];
+  /** URL Directory foto pusat dari klaim picture (1.2.4, kontrak
+   * GezyLogin §7i; bukan tautan publik — disalin server-side). */
+  picture: string | null;
+  adaKlaimPicture: boolean;
+  pictureUpdatedAt: string | null;
 }
 
 export function punyaPeran(roles: string[], ...nama: string[]): boolean {
@@ -297,16 +303,21 @@ export function authorizeUrl(
 }
 
 /** Validasi bentuk respons userinfo; null bila tidak lengkap. */
-export function parseUserinfo(data: unknown): GezyLoginUser | null {
+export function parseUserinfo(data: unknown, baseUrl = ""): GezyLoginUser | null {
   if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
   const sub = d.sub === undefined || d.sub === null ? "" : String(d.sub);
   const username = typeof d.username === "string" ? d.username : "";
   if (!sub || !username) return null;
+  const klaim = normalisasiPicture(d.picture, baseUrl);
   return {
     sub,
     username,
     name: typeof d.name === "string" && d.name ? d.name : username,
     roles: Array.isArray(d.roles) ? d.roles.map(String) : [],
+    picture: klaim.url,
+    adaKlaimPicture: klaim.adaKlaim,
+    pictureUpdatedAt:
+      typeof d.picture_updated_at === "string" ? d.picture_updated_at : null,
   };
 }

@@ -196,7 +196,7 @@ admin.post("/users/:id/lepas-tautan", (c) => {
   const lepas = db.transaction(() => {
     const r = db
       .query(
-        "UPDATE users SET central_user_id = NULL, central_status = NULL, central_roles = NULL, admin_dari_pusat = 0 WHERE id = ? AND central_user_id = ?",
+        "UPDATE users SET central_user_id = NULL, central_status = NULL, central_roles = NULL, admin_dari_pusat = 0, central_picture_url = NULL, foto_pusat = NULL, foto_pusat_tipe = NULL, foto_pusat_updated_at = NULL WHERE id = ? AND central_user_id = ?",
       )
       .run(id, centralLama);
     if (r.changes !== 1) return false;
@@ -1502,7 +1502,7 @@ function ambilBagian(nama: string): any {
       return {
         users: db
           .query(
-            "SELECT id, username, password_hash, role, created_at, central_user_id, central_status, central_roles, admin_dari_pusat, aktif FROM users ORDER BY id"
+            "SELECT id, username, password_hash, role, created_at, central_user_id, central_status, central_roles, admin_dari_pusat, aktif, central_picture_url FROM users ORDER BY id"
           )
           .all(),
         guru: db
@@ -1602,12 +1602,12 @@ function tulisBagian(nama: string, data: any): number {
       db.exec("DELETE FROM guru");
       db.exec("DELETE FROM users");
       const iu = db.prepare(
-        "INSERT INTO users (id, username, password_hash, role, created_at, central_user_id, central_status, central_roles, admin_dari_pusat, aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO users (id, username, password_hash, role, created_at, central_user_id, central_status, central_roles, admin_dari_pusat, aktif, central_picture_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       );
       for (const u of data.users) {
         iu.run(u.id, u.username, u.password_hash, u.role, u.created_at ?? null,
           u.central_user_id ?? null, u.central_status ?? null, u.central_roles ?? null,
-          u.admin_dari_pusat ?? 0, u.aktif ?? 1);
+          u.admin_dari_pusat ?? 0, u.aktif ?? 1, u.central_picture_url ?? null);
         n++;
       }
       const ig = db.prepare(

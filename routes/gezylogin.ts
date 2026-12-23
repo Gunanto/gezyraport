@@ -48,6 +48,11 @@ import {
   syncState,
   terimaKetukanSync,
 } from "../lib/gezylogin";
+import {
+  FOTO_PUSAT_MAKS_BYTES,
+  keputusanFotoPusat,
+  tipeFotoDariBytes,
+} from "../lib/foto-pusat";
 
 const rute = new Hono();
 
@@ -157,6 +162,7 @@ rute.get("/auth/callback", async (c) => {
   const code = c.req.query("code") ?? "";
   const origin = new URL(c.req.url).origin;
   let identitas;
+  let tokenPengguna = "";
   try {
     const tokenRes = await fetch(`${cfg.baseUrl}/oauth/token`, {
       method: "POST",
@@ -172,6 +178,7 @@ rute.get("/auth/callback", async (c) => {
       signal: AbortSignal.timeout(8000),
     });
     const tokenData: any = await tokenRes.json().catch(() => ({}));
+    tokenPengguna = tokenData.access_token ?? "";
     if (!tokenRes.ok || !tokenData.access_token)
       return halamanGalat(c, "Masuk gagal", "Kode otorisasi ditolak GezyLogin. Silakan coba lagi; bila berulang, hubungi admin.", 502);
     const infoRes = await fetch(`${cfg.baseUrl}/oauth/userinfo`, {
@@ -180,7 +187,7 @@ rute.get("/auth/callback", async (c) => {
     });
     if (!infoRes.ok)
       return halamanGalat(c, "Masuk gagal", "Identitas tidak bisa diambil dari GezyLogin. Silakan coba lagi; bila berulang, hubungi admin.", 502);
-    identitas = parseUserinfo(await infoRes.json().catch(() => null));
+    identitas = parseUserinfo(await infoRes.json().catch(() => null), cfg.baseUrl);
   } catch {
     return halamanGalat(c, "GezyLogin tidak terjangkau",
       "GezyRaport tidak bisa menghubungi GezyLogin saat ini. Coba lagi sebentar lagi, atau masuk dengan username lokal.", 502);
@@ -266,6 +273,67 @@ rute.get("/auth/callback", async (c) => {
   }
   const galatTaut = await tautkanSiswaSso(userId, identitas.sub, identitas.username, identitas.name, identitas.roles);
   if (galatTaut) return halamanGalat(c, "Akun bentrok", galatTaut, 409);
+  // Klaim picture (1.2.4, kontrak GezyLogin §7i): picture bukan
+  // tautan publik, salin berkasnya server-ke-server dengan token
+  // pengguna sendiri; header menyajikan salinan lokal. Klaim
+  // absen tidak menyentuh apa pun; picture null sesudah pernah
+  // berfoto menghapus salinan; foto lokal lama utuh selama belum
+  // mengatur foto di pusat. Gagal salin tidak menggagalkan login.
+  if (identitas.adaKlaimPicture) {
+    try {
+      const lama = db
+        .query(
+          `SELECT foto_pusat IS NOT NULL AS punya_salinan, foto_pusat_updated_at
+           FROM users WHERE id = ?`,
+        )
+        .get(userId) as any;
+      const keputusan = keputusanFotoPusat({
+        hasPhoto: identitas.picture !== null,
+        photoUpdatedAt: identitas.pictureUpdatedAt,
+        punyaSalinan: Number(lama?.punya_salinan ?? 0) === 1,
+        tersimpanUpdatedAt: lama?.foto_pusat_updated_at ?? null,
+      });
+      if (keputusan === "ambil" && identitas.picture && tokenPengguna) {
+        const resFoto = await fetch(identitas.picture, {
+          headers: { Authorization: `Bearer ${tokenPengguna}` },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (resFoto.ok) {
+          const bytes = new Uint8Array(await resFoto.arrayBuffer());
+          const tipe =
+            bytes.byteLength <= FOTO_PUSAT_MAKS_BYTES
+              ? tipeFotoDariBytes(bytes)
+              : null;
+          if (tipe) {
+            db.query(
+              `UPDATE users SET central_picture_url = ?, foto_pusat = ?,
+                      foto_pusat_tipe = ?, foto_pusat_updated_at = ?
+               WHERE id = ?`,
+            ).run(
+              identitas.picture,
+              Buffer.from(bytes),
+              tipe,
+              identitas.pictureUpdatedAt,
+              userId,
+            );
+          }
+        }
+      } else if (keputusan === "hapus") {
+        db.query(
+          `UPDATE users SET central_picture_url = NULL, foto_pusat = NULL,
+                  foto_pusat_tipe = NULL, foto_pusat_updated_at = ?
+           WHERE id = ?`,
+        ).run(identitas.pictureUpdatedAt, userId);
+      } else {
+        db.query("UPDATE users SET central_picture_url = ? WHERE id = ?").run(
+          identitas.picture,
+          userId,
+        );
+      }
+    } catch {
+      /* login tetap jalan; sinkronisasi berikutnya menyalin foto */
+    }
+  }
   db.query("DELETE FROM sso_tautan_pending WHERE central_user_id = ?").run(Number(identitas.sub));
   const sid = createSession(userId);
   setSessionCookie(c, sid);

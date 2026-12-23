@@ -208,6 +208,15 @@ tambahKolom("users", "central_status", "TEXT");
 tambahKolom("users", "central_roles", "TEXT");
 tambahKolom("users", "admin_dari_pusat", "INTEGER NOT NULL DEFAULT 0");
 tambahKolom("users", "aktif", "INTEGER NOT NULL DEFAULT 1");
+/* Foto pengguna pusat (1.2.4, kontrak GezyLogin §7i): URL klaim
+   picture terakhir + salinan berkas Directory hasil sinkronisasi/
+   login SSO (disajikan hanya ke pemilik sesi /api/me/foto) +
+   penanda photo_updated_at pusat. Aditif, semua NULL di baris lama
+   (header tampil inisial); mode mandiri tidak berubah. */
+tambahKolom("users", "central_picture_url", "TEXT");
+tambahKolom("users", "foto_pusat", "BLOB");
+tambahKolom("users", "foto_pusat_tipe", "TEXT");
+tambahKolom("users", "foto_pusat_updated_at", "TEXT");
 tambahKolom("guru", "central_user_id", "INTEGER");
 tambahKolom("guru", "central_status", "TEXT");
 tambahKolom("guru", "aktif", "INTEGER NOT NULL DEFAULT 1");

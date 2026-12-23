@@ -75,6 +75,11 @@ import {
   type StatusSyncOtomatis,
   type TriggerSyncOtomatis,
 } from "./sync-otomatis";
+import {
+  FOTO_PUSAT_MAKS_BYTES,
+  keputusanFotoPusat,
+  tipeFotoDariBytes,
+} from "./foto-pusat";
 
 export type FetchFn = typeof fetch;
 
@@ -222,6 +227,36 @@ export class GezyLoginClient {
     return data.user ?? data;
   }
 
+  /**
+   * Berkas foto profil pusat (1.2.4, kontrak GezyLogin §7i):
+   * GET /api/directory/users/:sub/photo, WebP maks 200 KB, token
+   * klien confidential directory:read. 404 = belum berfoto (null);
+   * status lain melempar supaya jadi Baris Gagal yang terlihat.
+   */
+  async fotoPusat(
+    centralUserId: number,
+  ): Promise<{ bytes: Uint8Array; updatedAt: string | null } | null> {
+    const ambil = async (token: string) =>
+      this.fetchFn(
+        `${this.cfg.baseUrl}/api/directory/users/${centralUserId}/photo`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15000),
+        },
+      );
+    let res = await ambil(await this.token());
+    if (res.status === 401) res = await ambil(await this.token(true));
+    if (res.status === 404) return null;
+    if (!res.ok)
+      throw new Error(`Directory API foto pengguna ${centralUserId} → ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > FOTO_PUSAT_MAKS_BYTES)
+      throw new Error(
+        `Foto pusat pengguna ${centralUserId} melebihi ${FOTO_PUSAT_MAKS_BYTES} byte; tidak disimpan.`,
+      );
+    return { bytes, updatedAt: res.headers.get("x-photo-updated-at") };
+  }
+
   async school(): Promise<any> {
     return this.get("/api/directory/school");
   }
@@ -252,6 +287,8 @@ export interface CentralStaff {
   nip: string | null;
   roles: string[];
   status: string;
+  has_photo?: boolean;
+  photo_updated_at?: string | null;
 }
 export interface CentralAssignment {
   id: number;
@@ -265,6 +302,8 @@ export interface CentralParent {
   name: string;
   username: string;
   status: string;
+  has_photo?: boolean;
+  photo_updated_at?: string | null;
 }
 export interface CentralStudent {
   sub: string;
@@ -279,6 +318,8 @@ export interface CentralStudent {
   parents: CentralParent[];
   /** Profil berhasil diambil (parents/status bisa dipercaya). */
   profil_ok: boolean;
+  has_photo?: boolean;
+  photo_updated_at?: string | null;
 }
 export interface CentralEvent {
   id: number;
@@ -306,6 +347,15 @@ function teksAtauNull(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.trim();
   return s === "" ? null : s;
+}
+
+/** Field foto Directory (1.2.4); undefined has_photo = pusat lama. */
+function fieldFoto(s: any): { has_photo?: boolean; photo_updated_at?: string | null } {
+  return {
+    has_photo: typeof s?.has_photo === "boolean" ? s.has_photo : undefined,
+    photo_updated_at:
+      typeof s?.photo_updated_at === "string" ? s.photo_updated_at : null,
+  };
 }
 
 /**
@@ -380,6 +430,7 @@ export async function fetchCentralSnapshot(
         nip: teksAtauNull(s.nip),
         roles: Array.isArray(s.roles) ? s.roles.map(String) : [],
         status: s.status ?? "aktif",
+        ...fieldFoto(s),
       });
     }
   } catch (e: any) {
@@ -402,6 +453,7 @@ export async function fetchCentralSnapshot(
           nip: teksAtauNull(t.nip),
           roles: ["guru"],
           status: t.status ?? "aktif",
+          ...fieldFoto(t),
         });
       }
     }
@@ -507,6 +559,7 @@ export async function fetchCentralSnapshot(
       enrollment_id: e.id == null ? null : Number(e.id),
       parents: [],
       profil_ok: false,
+      ...fieldFoto(d),
     });
   }
   // Murid enrolmen tertutup saja: disertakan supaya penutupannya
@@ -539,6 +592,7 @@ export async function fetchCentralSnapshot(
           (profile.identities ?? []).find((i: any) => i.type === "NIS")?.value,
         );
       s.status = profile.status ?? s.status;
+      Object.assign(s, fieldFoto(profile));
       if (profile.name) s.name = profile.name;
       if (profile.username) s.username = profile.username;
       s.parents = (profile.parents ?? [])
@@ -548,6 +602,7 @@ export async function fetchCentralSnapshot(
           name: String(p.name ?? p.username),
           username: String(p.username),
           status: "aktif",
+          ...fieldFoto(p),
         }));
       s.profil_ok = true;
     } catch (e: any) {
@@ -568,6 +623,7 @@ export async function fetchCentralSnapshot(
     try {
       const profile = await client.userProfile(Number(p.sub));
       p.status = profile.status ?? p.status;
+      Object.assign(p, fieldFoto(profile));
       if (profile.name) p.name = profile.name;
       if (profile.username) p.username = profile.username;
     } catch (e: any) {
@@ -1545,6 +1601,110 @@ const detailKosong = (): HasilTerapkan["detail"] => ({
   ortu_belum_tertaut: [],
 });
 
+// ---------- Foto pengguna pusat (1.2.4) ----------
+
+export interface OrangFotoPusat {
+  sub: string;
+  name: string;
+  username: string;
+  has_photo?: boolean;
+  photo_updated_at?: string | null;
+}
+
+/** Semua orang snapshot yang bisa punya akun lokal (staf+murid+ortu). */
+export function orangFotoDariSnapshot(snapshot: CentralSnapshot): OrangFotoPusat[] {
+  const perSub = new Map<string, OrangFotoPusat>();
+  const tambah = (o: OrangFotoPusat) => {
+    const lama = perSub.get(o.sub);
+    // Field foto yang diketahui menang atas yang tidak diketahui.
+    if (!lama || (lama.has_photo === undefined && o.has_photo !== undefined))
+      perSub.set(o.sub, o);
+  };
+  for (const t of snapshot.staff) tambah(t);
+  for (const st of snapshot.students) {
+    tambah(st);
+    for (const p of st.parents) tambah(p);
+  }
+  return [...perSub.values()];
+}
+
+/**
+ * Simpan salinan foto pusat ke users.foto_pusat untuk orang yang
+ * sudah tertaut lokal (keputusanFotoPusat): hanya yang berubah
+ * ditarik ulang, foto lokal lama tidak ditimpa sebelum pengguna
+ * mengatur foto di pusat, penghapusan pusat diteruskan hanya
+ * untuk salinan hasil sinkronisasi sebelumnya. Kegagalan per
+ * orang menjadi Baris Gagal, bukan kegagalan senyap.
+ */
+export async function sinkronFotoPusat(
+  db: Database,
+  client: GezyLoginClient,
+  orang: OrangFotoPusat[],
+): Promise<{ barisGagal: BarisGagal[]; catatan: string[] }> {
+  const barisGagal: BarisGagal[] = [];
+  const catatan: string[] = [];
+  let diambil = 0;
+  let dihapus = 0;
+  await mapPool(orang, 4, async (t) => {
+    if (t.has_photo === undefined) return;
+    const lokal = db
+      .query(
+        `SELECT id, foto_pusat IS NOT NULL AS punya_salinan,
+                foto_pusat_updated_at
+         FROM users WHERE central_user_id = ?`,
+      )
+      .get(Number(t.sub)) as any;
+    if (!lokal) return;
+    const keputusan = keputusanFotoPusat({
+      hasPhoto: t.has_photo,
+      photoUpdatedAt: t.photo_updated_at ?? null,
+      punyaSalinan: Number(lokal.punya_salinan ?? 0) === 1,
+      tersimpanUpdatedAt: lokal.foto_pusat_updated_at ?? null,
+    });
+    try {
+      if (keputusan === "ambil") {
+        const foto = await client.fotoPusat(Number(t.sub));
+        if (!foto)
+          throw new Error(
+            "pusat menyatakan ada foto (has_photo) tetapi berkasnya tidak ditemukan (404)",
+          );
+        const tipe = tipeFotoDariBytes(foto.bytes);
+        if (!tipe)
+          throw new Error("berkas foto pusat bukan WebP/JPEG/PNG yang dikenal");
+        db.query(
+          `UPDATE users SET foto_pusat = ?, foto_pusat_tipe = ?,
+                  foto_pusat_updated_at = ?
+           WHERE id = ?`,
+        ).run(
+          Buffer.from(foto.bytes),
+          tipe,
+          t.photo_updated_at ?? foto.updatedAt ?? null,
+          lokal.id,
+        );
+        diambil++;
+      } else if (keputusan === "hapus") {
+        db.query(
+          `UPDATE users SET foto_pusat = NULL, foto_pusat_tipe = NULL,
+                  foto_pusat_updated_at = ?, central_picture_url = NULL
+           WHERE id = ?`,
+        ).run(t.photo_updated_at ?? null, lokal.id);
+        dihapus++;
+      }
+    } catch (e: any) {
+      barisGagal.push({
+        entitas: "foto",
+        kunci: t.username,
+        pesan: `Foto pusat ${t.name} (${t.username}) gagal disinkronkan: ${e?.message ?? e}. Foto lama di GezyRaport tetap tampil; sinkronkan lagi sesudah penyebabnya beres.`,
+      });
+    }
+  });
+  if (diambil || dihapus)
+    catatan.push(
+      `Foto pusat: ${diambil} salinan foto diperbarui, ${dihapus} salinan dihapus mengikuti penghapusan di GezyLogin.`,
+    );
+  return { barisGagal, catatan };
+}
+
 /**
  * Satu putaran sinkronisasi manual/otomatis. Simulasi tidak
  * menulis apa pun. Terapkan: Baris Gagal -> status sebagian,
@@ -1599,6 +1759,23 @@ export async function jalankanSinkronisasi(
         simulasi: opts.mode === "simulasi",
         hashBaru,
       });
+      if (opts.mode === "simulasi") {
+        const berfoto = orangFotoDariSnapshot(snapshot).filter(
+          (o) => o.has_photo,
+        ).length;
+        if (berfoto)
+          hasil.catatan.push(
+            `Foto pusat: ${berfoto} orang berfoto di GezyLogin; salinan lokal hanya diperbarui saat Terapkan (Simulasi tidak menulis).`,
+          );
+      } else {
+        const foto = await sinkronFotoPusat(
+          db,
+          client,
+          orangFotoDariSnapshot(snapshot),
+        );
+        hasil.barisGagal.push(...foto.barisGagal);
+        hasil.catatan.push(...foto.catatan);
+      }
       const jumlahGagal = hasil.barisGagal.length;
       const status = statusDariJumlahGagal(jumlahGagal);
       if (opts.mode === "simulasi") {

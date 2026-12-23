@@ -25,6 +25,7 @@ import {
   segarkanSekolahPusatLatar,
 } from "./lib/gezylogin";
 import { siswaTertaut } from "./lib/akses";
+import { inisialNama, urlFotoHeader } from "./lib/foto-pusat";
 
 const app = new Hono();
 
@@ -96,9 +97,22 @@ app.get("/api/me", (c) => {
       .query("SELECT 1 FROM guru_mapel WHERE guru_id = ? LIMIT 1")
       .get(guru.id);
   }
+  const foto = db
+    .query(
+      `SELECT foto_pusat IS NOT NULL AS punya_salinan, foto_pusat_updated_at
+       FROM users WHERE id = ?`,
+    )
+    .get(u.id) as any;
+  const namaTampil = guru?.nama ?? siswa?.nama ?? u.username;
   return c.json({
     user: {
       ...u,
+      nama_tampil: namaTampil,
+      inisial: inisialNama(namaTampil),
+      ...urlFotoHeader({
+        punyaSalinan: Number(foto?.punya_salinan ?? 0) === 1,
+        salinanUpdatedAt: foto?.foto_pusat_updated_at ?? null,
+      }),
       guru_id: guru?.id ?? null,
       guru_nama: guru?.nama ?? null,
       is_bk: !!guru?.is_bk,
@@ -112,6 +126,22 @@ app.get("/api/me", (c) => {
       siswa_tertaut: tertaut,
       terintegrasi: isIntegrated(gezyLoginConfig()),
       versi: APP_VERSION,
+    },
+  });
+});
+
+/** Salinan foto pusat milik sesi ini saja (1.2.4, tidak publik). */
+app.get("/api/me/foto", (c) => {
+  const u = getSessionUser(c);
+  if (!u) return c.json({ error: "Belum login" }, 401);
+  const foto = db
+    .query("SELECT foto_pusat, foto_pusat_tipe FROM users WHERE id = ?")
+    .get(u.id) as any;
+  if (!foto?.foto_pusat) return c.json({ error: "Foto belum ada" }, 404);
+  return new Response(new Uint8Array(foto.foto_pusat) as BodyInit, {
+    headers: {
+      "Content-Type": foto.foto_pusat_tipe ?? "image/webp",
+      "Cache-Control": "private, max-age=300",
     },
   });
 });

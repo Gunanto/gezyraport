@@ -292,6 +292,7 @@ async function requireLogin(roles) {
       info.append(" ", label);
     }
   }
+  pasangMenuAkun(user);
   if (user.hanya_lihat) terapkanHanyaLihat();
   buildNav(user);
   buildPengalih(user);
@@ -320,6 +321,82 @@ function terapkanHanyaLihat() {
       childList: true, subtree: true, attributes: true,
       attributeFilter: ["class"],
     });
+}
+
+/* ---- Foto pusat + menu akun header (1.2.4) ----
+   Bulatan kanan header: salinan foto GezyLogin menggantikan
+   inisial nama; belum ada foto/gagal dimuat tampil inisial.
+   Klik membuka menu akun (nama, peran, Keluar). */
+function pasangMenuAkun(user) {
+  const topbar = document.querySelector(".topbar");
+  if (!topbar || document.getElementById("menu-akun")) return;
+  const nama = user.nama_tampil || user.guru_nama || user.siswa_nama || user.username || "";
+  const bungkus = document.createElement("span");
+  bungkus.id = "menu-akun";
+  bungkus.className = "menu-akun";
+  const tombol = document.createElement("button");
+  tombol.type = "button";
+  tombol.className = "avatar-akun";
+  tombol.title = nama ? "Akun " + nama : "Akun";
+  tombol.setAttribute("aria-label", tombol.title);
+  tombol.setAttribute("aria-haspopup", "true");
+  tombol.setAttribute("aria-expanded", "false");
+  tombol.setAttribute("aria-controls", "menu-akun-panel");
+  const inisial = document.createElement("span");
+  inisial.className = "avatar-inisial";
+  inisial.textContent = user.inisial || "?";
+  inisial.setAttribute("aria-hidden", "true");
+  tombol.appendChild(inisial);
+  if (user.foto_url) {
+    const img = document.createElement("img");
+    img.className = "avatar-foto";
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.addEventListener("load", () => { inisial.style.display = "none"; });
+    img.addEventListener("error", () => {
+      img.remove();
+      inisial.style.display = "";
+    });
+    img.src = user.foto_url;
+    tombol.appendChild(img);
+  }
+  const panel = document.createElement("div");
+  panel.id = "menu-akun-panel";
+  panel.className = "menu-akun-panel";
+  panel.setAttribute("role", "menu");
+  panel.setAttribute("aria-label", "Menu akun");
+  panel.hidden = true;
+  const judul = document.createElement("p");
+  judul.className = "menu-akun-nama";
+  judul.textContent = nama;
+  const sub = document.createElement("p");
+  sub.className = "menu-akun-sub";
+  sub.textContent = user.username + " (" + (ROLE_NAMES[user.role] || user.role) + ")" + (user.hanya_lihat ? " · Hanya lihat" : "");
+  const btnKeluar = document.createElement("button");
+  btnKeluar.type = "button";
+  btnKeluar.className = "menu-akun-keluar";
+  btnKeluar.textContent = "Keluar";
+  btnKeluar.addEventListener("click", () => logout());
+  panel.append(judul, sub, btnKeluar);
+  const tutup = () => {
+    panel.hidden = true;
+    tombol.setAttribute("aria-expanded", "false");
+  };
+  tombol.addEventListener("click", (e) => {
+    e.stopPropagation();
+    panel.hidden = !panel.hidden;
+    tombol.setAttribute("aria-expanded", String(!panel.hidden));
+  });
+  document.addEventListener("click", (e) => {
+    if (!panel.hidden && !bungkus.contains(e.target)) tutup();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !panel.hidden) { tutup(); tombol.focus(); }
+  });
+  bungkus.append(tombol, panel);
+  const keluarBtn = document.getElementById("btnLogout");
+  if (keluarBtn) topbar.insertBefore(bungkus, keluarBtn);
+  else topbar.appendChild(bungkus);
 }
 
 async function logout() {
