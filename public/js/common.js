@@ -69,29 +69,124 @@ function pillPusat(row) {
   return h;
 }
 
-/** Pengalih aplikasi Gezy (hanya mode terintegrasi). */
+/** Peluncur aplikasi model GezyCBT (1.2.3, hanya mode terintegrasi):
+ *  tombol grid 44px di header membuka panel kisi 3 kolom — nama
+ *  sekolah di atas, tiap aplikasi ikon + label di bawahnya, aplikasi
+ *  ini berlatar menonjol + teks "Di sini" (tidak bisa diklik),
+ *  tautan Portal GezyLogin di bawah panel. Ikon dari pusat: URL
+ *  gambar, glyph pendek, atau huruf awal nama. Mode mandiri:
+ *  peluncur disembunyikan. */
+const IKON_GRID = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>';
+const IKON_RUMAH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11 L12 3 L21 11"/><path d="M5 10 V21 H19 V10"/><path d="M9 21 V15 H15 V21"/></svg>';
+
 async function buildPengalih(user) {
   if (!user || !user.terintegrasi) return;
   const bar = document.querySelector(".topbar");
   if (!bar || document.getElementById("pengalihAplikasi")) return;
   try {
-    const r = await api("/api/aplikasi");
+    const [r, footer] = await Promise.all([
+      api("/api/aplikasi"),
+      fetch("/api/footer").then((x) => (x.ok ? x.json() : null)).catch(() => null),
+    ]);
     if (!r.ok || !r.data) return;
-    const apps = (r.data.apps || []).filter((a) => !a.diSini && a.href);
+    const apps = r.data.apps || [];
     if (!apps.length && !r.data.portal) return;
-    const sel = document.createElement("select");
-    sel.id = "pengalihAplikasi";
-    sel.className = "pengalih-aplikasi";
-    sel.setAttribute("aria-label", "Beralih aplikasi Gezy");
-    sel.innerHTML =
-      '<option value="">⇄ Aplikasi Gezy</option>' +
-      (r.data.portal ? `<option value="${esc(r.data.portal)}">Portal GezyLogin</option>` : "") +
-      apps.map((a) => `<option value="${esc(a.href)}">${esc(a.nama)}</option>`).join("");
-    sel.addEventListener("change", () => {
-      if (sel.value) location.href = sel.value;
+    const bungkus = document.createElement("span");
+    bungkus.id = "pengalihAplikasi";
+    bungkus.className = "pengalih-aplikasi";
+    const tombol = document.createElement("button");
+    tombol.type = "button";
+    tombol.className = "pengalih-tombol";
+    tombol.innerHTML = IKON_GRID;
+    tombol.title = "Aplikasi";
+    tombol.setAttribute("aria-label", "Aplikasi");
+    tombol.setAttribute("aria-haspopup", "true");
+    tombol.setAttribute("aria-expanded", "false");
+    tombol.setAttribute("aria-controls", "pengalih-panel");
+    const panel = document.createElement("div");
+    panel.id = "pengalih-panel";
+    panel.className = "pengalih-panel";
+    panel.setAttribute("role", "menu");
+    panel.setAttribute("aria-label", "Aplikasi Gezy");
+    panel.hidden = true;
+    const namaSekolah = footer && footer.nama_sekolah;
+    if (namaSekolah) {
+      const sekolah = document.createElement("p");
+      sekolah.className = "pengalih-sekolah";
+      sekolah.textContent = namaSekolah;
+      panel.appendChild(sekolah);
+    }
+    const buatUbin = (a) => {
+      const diSini = !!a.diSini;
+      const ubin = document.createElement(diSini || !a.href ? "span" : "a");
+      ubin.className = "pengalih-ubin" + (diSini ? " di-sini" : "");
+      if (!diSini && a.href) ubin.href = a.href;
+      if (diSini) {
+        ubin.setAttribute("aria-current", "page");
+        ubin.title = "Sedang dibuka";
+      }
+      const ik = document.createElement("span");
+      ik.className = "pengalih-ikon";
+      ik.setAttribute("aria-hidden", "true");
+      if (a.ikon && /^https?:\/\//.test(a.ikon)) {
+        const img = document.createElement("img");
+        img.src = a.ikon; img.alt = ""; img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        ik.appendChild(img);
+      } else if (a.ikon && [...a.ikon].length <= 4) {
+        ik.textContent = a.ikon;
+      } else {
+        ik.textContent = ([...(a.nama || "").trim()][0] || "?").toUpperCase();
+      }
+      const nama = document.createElement("span");
+      nama.className = "pengalih-nama";
+      nama.textContent = a.nama;
+      ubin.append(ik, nama);
+      if (diSini) {
+        const sini = document.createElement("span");
+        sini.className = "pengalih-di-sini";
+        sini.textContent = "Di sini";
+        ubin.appendChild(sini);
+      }
+      return ubin;
+    };
+    if (apps.length) {
+      const kisi = document.createElement("div");
+      kisi.className = "pengalih-kisi";
+      apps.forEach((a) => kisi.appendChild(buatUbin(a)));
+      panel.appendChild(kisi);
+    }
+    if (r.data.portal) {
+      const portal = document.createElement("a");
+      portal.className = "pengalih-portal";
+      portal.href = r.data.portal;
+      portal.innerHTML = IKON_RUMAH;
+      const teksPortal = document.createElement("span");
+      teksPortal.textContent = "Portal GezyLogin";
+      portal.appendChild(teksPortal);
+      panel.appendChild(portal);
+    }
+    const tutup = () => {
+      panel.hidden = true;
+      tombol.setAttribute("aria-expanded", "false");
+    };
+    tombol.addEventListener("click", (e) => {
+      e.stopPropagation();
+      panel.hidden = !panel.hidden;
+      tombol.setAttribute("aria-expanded", String(!panel.hidden));
     });
+    document.addEventListener("click", (e) => {
+      if (!panel.hidden && !bungkus.contains(e.target)) tutup();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !panel.hidden) { tutup(); tombol.focus(); }
+    });
+    bungkus.append(tombol, panel);
+    const temaBtn = document.getElementById("tombol-tema");
     const info = document.getElementById("userInfo");
-    bar.insertBefore(sel, info || null);
+    if (temaBtn) bar.insertBefore(bungkus, temaBtn);
+    else if (info) bar.insertBefore(bungkus, info);
+    else bar.appendChild(bungkus);
   } catch (e) { /* pengalih tidak boleh menggagalkan halaman */ }
 }
 
@@ -162,8 +257,10 @@ function pasangTombolTema() {
   segarkan();
   const bar = document.querySelector(".topbar");
   if (bar) {
+    const infoPengguna = document.getElementById("userInfo");
     const keluarBtn = document.getElementById("btnLogout");
-    if (keluarBtn) bar.insertBefore(tombol, keluarBtn);
+    if (infoPengguna) bar.insertBefore(tombol, infoPengguna);
+    else if (keluarBtn) bar.insertBefore(tombol, keluarBtn);
     else bar.appendChild(tombol);
   } else {
     tombol.classList.add("tombol-tema-melayang");

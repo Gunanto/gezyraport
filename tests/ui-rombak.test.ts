@@ -17,8 +17,8 @@ describe("rombak UI 1.2.0", () => {
       const s = readFileSync(join(PUB, f), "utf8");
       expect(s, f).toContain('localStorage.getItem("gezyraport-tema")');
       expect(s, f).toContain("prefers-color-scheme: dark");
-      expect(s, f).toContain("/css/style.css?v=20261222b");
-      expect(s, f).toContain("/js/common.js?v=20261223a");
+      expect(s, f).toContain("/css/style.css?v=20261223b");
+      expect(s, f).toContain("/js/common.js?v=20261223b");
       expect(s, f).toContain('rel="icon"');
     }
   });
@@ -49,5 +49,19 @@ describe("rombak UI 1.2.0", () => {
     // fungsi lama utuh: pengalih aplikasi + tombol mata
     expect(common).toContain("buildPengalih");
     expect(common).toContain("pasangTombolMata");
+  });
+});
+
+// Peluncur aplikasi model GezyCBT (1.2.3): panel kisi 3 kolom,
+// bukan <select> lama; penanda "Di sini" + Portal di bawah panel.
+describe("peluncur aplikasi 1.2.3", () => {
+  test("panel grid 3 kolom + ubin ikon/label + Di sini + Portal bawah", () => {
+    expect(css).toContain("grid-template-columns: repeat(3, 1fr)");
+    expect(css).toContain("width: min(320px, calc(100vw - 24px))");
+    expect(css).toContain(".pengalih-ubin.di-sini");
+    expect(common).toContain('"Di sini"');
+    expect(common).toContain('"Portal GezyLogin"');
+    expect(common).toContain("pengalih-sekolah");
+    expect(common).not.toContain("⇄ Aplikasi Gezy");
   });
 });

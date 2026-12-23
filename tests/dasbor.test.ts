@@ -79,7 +79,7 @@ describe("kartu dasbor warna-warni teks tengah", () => {
       "hanya yang aktif pada periode ini",
     ])
       expect(index).toContain(label);
-    expect(index).toContain("/css/style.css?v=20261222b");
+    expect(index).toContain("/css/style.css?v=20261223b");
   });
 
   test("gradasi 6 warna Asko, teks tengah putih, HP 2 kolom", () => {
