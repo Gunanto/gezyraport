@@ -22,6 +22,16 @@ const NAVS = {
 
 /** Menu guru disusun dinamis — hanya tampil bila relevan dengan perannya. */
 function navGuru(user) {
+  // Pengawas/kepsek murni (1.2.2): guru hanya-lihat cakupan semua
+  // kelas — menu baca saja, tanpa Input Nilai/Rentang.
+  if (user.hanya_lihat)
+    return [
+      ["Beranda", "/"],
+      ["Leger Nilai", "/leger.html"],
+      ["Cetak per Kelas", "/cetak-kelas.html"],
+      ["Catatan Wali", "/wali.html"],
+      ["Catatan BK", "/bk.html"],
+    ];
   const items = [["Beranda", "/"]];
   if (user.punya_ajar) {
     items.push(
@@ -177,12 +187,42 @@ async function requireLogin(roles) {
   if (info) {
     const nama = user.guru_nama || user.siswa_nama || user.username;
     info.textContent = `${nama} (${ROLE_NAMES[user.role] || user.role})`;
+    if (user.hanya_lihat) {
+      const label = document.createElement("span");
+      label.className = "pill-pusat label-hanya-lihat";
+      label.textContent = "Hanya lihat";
+      label.title = "Pengawas/kepala sekolah: bisa melihat semua data, tidak bisa mengubahnya";
+      info.append(" ", label);
+    }
   }
+  if (user.hanya_lihat) terapkanHanyaLihat();
   buildNav(user);
   buildPengalih(user);
   const btn = document.getElementById("btnLogout");
   if (btn) btn.onclick = logout;
   return user;
+}
+
+/* ---- Hanya-lihat (1.2.2): sembunyikan tombol aksi + kunci isian.
+ * Penegakan sebenarnya di server (middleware mutasi); ini supaya
+ * tidak ada tombol yang berujung error membingungkan. Baris yang
+ * dirender belakangan ikut dikunci lewat MutationObserver. ---- */
+function terapkanHanyaLihat() {
+  const kunci = () => {
+    for (const id of ["btnSimpan", "btnImport", "btnDefault", "fileCsv"]) {
+      const el = document.getElementById(id);
+      if (el) el.classList.add("hidden");
+    }
+    document
+      .querySelectorAll(".nilai-input, .catatan-input, .hadir-input")
+      .forEach((el) => { el.readOnly = true; });
+  };
+  kunci();
+  if (window.MutationObserver && document.body)
+    new MutationObserver(kunci).observe(document.body, {
+      childList: true, subtree: true, attributes: true,
+      attributeFilter: ["class"],
+    });
 }
 
 async function logout() {

@@ -387,7 +387,7 @@ export async function fetchCentralSnapshot(
     fetchErrors.push({
       entitas: "guru",
       kunci: "staff",
-      pesan: `Daftar staf pusat tidak bisa diambil (${e?.message ?? e}); guru tanpa ampuhan, app_admin non-mengajar, dan kepsek mungkin belum tersinkron pada putaran ini.`,
+      pesan: `Daftar staf pusat tidak bisa diambil (${e?.message ?? e}); guru tanpa ampuhan, app_admin non-mengajar, dan pengawas/kepsek mungkin belum tersinkron pada putaran ini.`,
     });
   }
   try {
@@ -842,7 +842,8 @@ export function applySnapshot(
       }
     }
 
-    // ----- Staf: guru (termasuk tanpa ampuhan) + kepsek + app_admin -----
+    // ----- Staf: guru (termasuk tanpa ampuhan) + pengawas/kepsek
+    // hanya-lihat + app_admin (peranJit memetakan semuanya) -----
     const userLokalBySub = new Map<string, number>();
     let stafDilewati = 0;
     for (const s of snap.staff) {
@@ -951,7 +952,7 @@ export function applySnapshot(
       });
     }
     if (stafDilewati > 0)
-      catatan.push(`${stafDilewati} staf pusat tanpa peran guru/kepsek/app_admin (mis. TU/pengawas/admin pusat murni) tidak disinkronkan ke GezyRaport.`);
+      catatan.push(`${stafDilewati} staf pusat tanpa peran guru/pengawas/kepsek/app_admin (mis. TU/admin pusat murni) tidak disinkronkan ke GezyRaport.`);
 
     // ----- Murid + akun siswa murid -----
     const siswaLokalBySub = new Map<string, number>();

@@ -11,7 +11,8 @@
 // dengan pesan, knock menolak, pengalih kosong, menu sinkronisasi
 // disembunyikan frontend — perilaku lama persis.
 // Pemetaan peran: app_admin berlingkup -> admin titipan (JIT),
-// guru/kepala_sekolah -> guru (JIT), murid -> siswa tertaut
+// guru -> guru penuh, pengawas/kepala_sekolah murni -> guru
+// hanya-lihat (JIT), murid -> siswa tertaut
 // dirinya, ortu -> siswa tertaut anaknya (children[] profil
 // Directory terverifikasi saat JIT; sinkronisasi memelihara lewat
 // parents[]). Admin/superadmin pusat murni TIDAK JIT: antrean
@@ -197,7 +198,7 @@ rute.get("/auth/callback", async (c) => {
   if (keputusan.jenis === "ditolak") {
     catatLog(c, "sso_ditolak", identitas.username);
     return halamanGalat(c, "Peran tidak diizinkan",
-      "Akun GezyLogin Anda tidak punya peran guru, murid, orang tua, atau app admin untuk GezyRaport. Hubungi admin sekolah.");
+      "Akun GezyLogin Anda tidak punya peran guru, pengawas, kepala sekolah, murid, orang tua, atau app admin untuk GezyRaport. Hubungi admin sekolah.");
   }
   if (keputusan.jenis === "pending") {
     db.query(

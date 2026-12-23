@@ -5,8 +5,9 @@ import { periodeAktif, predikatUntuk, mapelCocokTingkat, csvField, bungkusCSV } 
 
 /**
  * Leger nilai per kelas — matriks nilai seluruh siswa satu kelas.
- * Akses: admin & staf (kepala sekolah, waka, dsb.) boleh semua kelas;
- * wali kelas hanya kelas yang diawalinya; guru biasa & siswa ditolak (403).
+ * Akses: admin, staf (waka, dsb.), dan guru hanya-lihat
+ * (pengawas/kepsek murni, 1.2.2) boleh semua kelas; wali kelas
+ * hanya kelas yang diawalinya; guru biasa & siswa ditolak (403).
  */
 const leger = new Hono();
 leger.use(requireRole("admin", "guru", "siswa"));
@@ -14,13 +15,14 @@ leger.use(requireRole("admin", "guru", "siswa"));
 interface Akses {
   role: string;
   is_staf: boolean;
+  hanya_lihat: boolean;
   waliKelas: number[];
 }
 
 /** Hak akses leger pemohon. */
 function akses(c: any): Akses {
   const u = c.get("user") as any;
-  if (u.role !== "guru") return { role: u.role, is_staf: false, waliKelas: [] };
+  if (u.role !== "guru") return { role: u.role, is_staf: false, hanya_lihat: false, waliKelas: [] };
   const g = db
     .query("SELECT id, is_staf FROM guru WHERE user_id = ?")
     .get(u.id) as any;
@@ -31,7 +33,7 @@ function akses(c: any): Akses {
           .all(g.id) as any[]
       ).map((k) => Number(k.id))
     : [];
-  return { role: u.role, is_staf: !!g?.is_staf, waliKelas };
+  return { role: u.role, is_staf: !!g?.is_staf, hanya_lihat: !!u.hanya_lihat, waliKelas };
 }
 
 /**
@@ -39,7 +41,7 @@ function akses(c: any): Akses {
  * null = semua kelas; [] = tidak ada.
  */
 function kelasBoleh(a: Akses): number[] | null {
-  if (a.role === "admin" || a.is_staf) return null;
+  if (a.role === "admin" || a.is_staf || a.hanya_lihat) return null;
   if (a.role === "guru") return a.waliKelas;
   return [];
 }

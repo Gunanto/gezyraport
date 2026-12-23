@@ -142,11 +142,13 @@ raport.get("/raport", (c) => {
   if (u.role === "siswa") {
     if (!bolehAksesSiswa(db, u.id, Number(siswa_id)))
       return c.json({ error: "Akses ditolak" }, 403);
-  } else if (u.role === "guru") {
+  } else if (u.role === "guru" && !u.hanya_lihat) {
     const g = db.query("SELECT id FROM guru WHERE user_id = ?").get(u.id) as any;
     if (!g) return c.json({ error: "Data guru tidak ditemukan" }, 404);
     // Baca-saja untuk kelas binaan: ampuhan, wali, dan BK
     // (BK murni + wali non-mengajar tidak lagi kena 403).
+    // Guru hanya-lihat (pengawas/kepsek murni) melewati gerbang
+    // ini: cakupan lihatnya semua kelas (1.2.2).
     if (!guruBolehLihatKelas(db, g.id, sw.kelas_id))
       return c.json(
         { error: "Siswa ini bukan di kelas binaan Anda (ampuhan/wali/BK)" },
@@ -157,7 +159,7 @@ raport.get("/raport", (c) => {
   return c.json(bangunRaport(sw));
 });
 
-/* ============ PER KELAS (admin & wali kelas) ============ */
+/* ============ PER KELAS (admin, wali kelas, hanya-lihat) ============ */
 raport.get("/raport/kelas/:kelas_id", (c) => {
   const u = c.get("user") as any;
   const kelas_id = Number(c.req.param("kelas_id"));
@@ -165,7 +167,7 @@ raport.get("/raport/kelas/:kelas_id", (c) => {
 
   if (u.role === "siswa")
     return c.json({ error: "Akses ditolak" }, 403);
-  if (u.role === "guru") {
+  if (u.role === "guru" && !u.hanya_lihat) {
     const g = db.query("SELECT id FROM guru WHERE user_id = ?").get(u.id) as any;
     const wali = g
       ? db

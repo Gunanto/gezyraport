@@ -29,7 +29,7 @@
   </div>
   <div id="hasil"></div>
 </main>
-<script src="/js/common.js?v=20261222a"></script>
+<script src="/js/common.js?v=20261223a"></script>
 <script src="/js/cetak.js?v=20261025a"></script>
 <script>
 (async () => {
@@ -39,6 +39,9 @@
   let daftarKelas = [];
   if (user.role === "admin") {
     const r = await api("/api/admin/kelas");
+    daftarKelas = r.ok ? r.data.kelas : [];
+  } else if (user.hanya_lihat) {
+    const r = await api("/api/leger/kelas");
     daftarKelas = r.ok ? r.data.kelas : [];
   } else {
     daftarKelas = user.wali_kelas || [];

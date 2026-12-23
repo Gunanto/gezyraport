@@ -14,6 +14,8 @@ catatan.use(requireRole("guru", "admin"));
 interface GuruInfo {
   gid: number;
   is_bk: boolean;
+  /** Pengawas/kepsek murni: baca semua kelas, mutasi ditolak middleware global. */
+  hanya_lihat: boolean;
 }
 
 function infoGuru(c: any): GuruInfo | null {
@@ -23,7 +25,7 @@ function infoGuru(c: any): GuruInfo | null {
     .query("SELECT id, is_bk FROM guru WHERE user_id = ?")
     .get(u.id) as any;
   if (!g) return null;
-  return { gid: Number(g.id), is_bk: !!g.is_bk };
+  return { gid: Number(g.id), is_bk: !!g.is_bk, hanya_lihat: !!u.hanya_lihat };
 }
 
 function isWali(gid: number, kelas_id: any): boolean {
@@ -135,7 +137,7 @@ catatan.get("/wali", (c) => {
   if (!kelas_id || !kelasAda(kelas_id))
     return c.json({ error: "kelas_id tidak valid" }, 400);
   const gi = infoGuru(c);
-  if (gi && !isWali(gi.gid, kelas_id))
+  if (gi && !gi.hanya_lihat && !isWali(gi.gid, kelas_id))
     return c.json({ error: "Anda bukan wali kelas ini" }, 403);
   return c.json({
     siswa: siswaDenganCatatan(kelas_id, ["catatan_wali", "sakit", "izin", "alpa"]),
@@ -188,9 +190,9 @@ catatan.get("/bk", (c) => {
   if (!kelas_id || !kelasAda(kelas_id))
     return c.json({ error: "kelas_id tidak valid" }, 400);
   const gi = infoGuru(c);
-  if (gi && !gi.is_bk)
+  if (gi && !gi.hanya_lihat && !gi.is_bk)
     return c.json({ error: "Halaman ini khusus guru BK" }, 403);
-  if (gi && !cekBK(gi.gid, kelas_id))
+  if (gi && !gi.hanya_lihat && !cekBK(gi.gid, kelas_id))
     return c.json({ error: "Anda bukan guru BK kelas ini" }, 403);
   return c.json({
     siswa: siswaDenganCatatan(kelas_id, ["catatan_bk"]),
@@ -231,7 +233,7 @@ catatan.get("/wali/rekap", (c) => {
   const kelas_id = c.req.query("kelas_id");
   if (!kelas_id || !kelasAda(kelas_id))
     return c.json({ error: "kelas_id tidak valid" }, 400);
-  if (gi && !isWali(gi.gid, kelas_id))
+  if (gi && !gi.hanya_lihat && !isWali(gi.gid, kelas_id))
     return c.json({ error: "Anda bukan wali kelas ini" }, 403);
   const rows = siswaDenganCatatan(kelas_id, [
     "catatan_wali",
@@ -279,16 +281,16 @@ const FITUR: Record<string, FiturCatatan> = {
     csv: ["nis", "nama", "catatan_wali", "sakit", "izin", "alpa"],
     perluMapel: false,
     cek: (gi, kelas_id) =>
-      gi && !isWali(gi.gid, kelas_id) ? "Anda bukan wali kelas ini" : null,
+      gi && !gi.hanya_lihat && !isWali(gi.gid, kelas_id) ? "Anda bukan wali kelas ini" : null,
   },
   bk: {
     kolom: ["catatan_bk"],
     csv: ["nis", "nama", "catatan_bk"],
     perluMapel: false,
     cek: (gi, kelas_id) =>
-      gi && !gi.is_bk
+      gi && !gi.hanya_lihat && !gi.is_bk
         ? "Halaman ini khusus guru BK"
-        : gi && !cekBK(gi.gid, kelas_id)
+        : gi && !gi.hanya_lihat && !cekBK(gi.gid, kelas_id)
           ? "Anda bukan guru BK kelas ini"
           : null,
   },

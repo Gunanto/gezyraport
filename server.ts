@@ -8,6 +8,7 @@ import {
   getSessionUser,
   setSessionCookie,
   clearSessionCookie,
+  tolakMutasiHanyaLihat,
 } from "./auth";
 import { catatLog } from "./util";
 import adminRoutes from "./routes/admin";
@@ -26,6 +27,11 @@ import {
 import { siswaTertaut } from "./lib/akses";
 
 const app = new Hono();
+
+// 1.2.2: pengawas/kepsek murni = guru hanya-lihat; semua mutasi
+// non-GET ditolak di sini sebelum rute mana pun (kecuali logout/
+// login/profil sendiri).
+app.use("*", tolakMutasiHanyaLihat());
 
 // ---------- Auth ----------
 app.post("/api/login", async (c) => {

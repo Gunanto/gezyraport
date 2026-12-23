@@ -17,8 +17,10 @@
 //
 // Pemetaan peran (keputusan default Pak Gun 20 Des 2026):
 //   app_admin berlingkup GezyRaport -> admin (titipan pusat)
-//   flag kepala_sekolah          -> guru (flag staf lokal tidak ditimpa)
-//   guru                         -> guru
+//   guru                         -> guru penuh
+//   pengawas/kepala_sekolah murni -> guru HANYA LIHAT (1.2.2,
+//     keputusan Pak Gun 23 Des 2026): cakupan lihat semua kelas,
+//     mutasi ditolak server; merangkap guru/admin tetap penuh
 //   murid                        -> siswa tertaut muridnya
 //   ortu                         -> siswa tertaut anaknya
 //   admin/superadmin pusat murni -> TIDAK JIT; antrean tautan
@@ -97,14 +99,42 @@ export function kepsekPusat(roles: string[]): boolean {
 }
 
 /**
+ * Hanya-lihat: pengawas/kepala_sekolah MURNI (tanpa guru/admin/
+ * superadmin/app_admin). Diturunkan dari peran pusat tiap login/
+ * sinkronisasi lewat users.central_roles — tanpa kolom/migrasi
+ * baru. Guru yang merangkap pengawas/kepsek tetap guru penuh.
+ */
+export function hanyaLihatDariRoles(roles: string[]): boolean {
+  return (
+    punyaPeran(roles, "pengawas", "kepala_sekolah") &&
+    !punyaPeran(roles, "guru", "admin", "superadmin", "app_admin")
+  );
+}
+
+/** Sama, dari JSON users.central_roles tersimpan (null/rusak = false). */
+export function hanyaLihatDariCentralRoles(
+  centralRoles: string | null | undefined,
+): boolean {
+  if (!centralRoles) return false;
+  try {
+    const roles = JSON.parse(centralRoles);
+    return Array.isArray(roles) && hanyaLihatDariRoles(roles.map(String));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Peran lokal dari peran pusat; null bila tidak memberi peran
- * GezyRaport (peran tak dikenal / tu / pengawas murni). Admin/
+ * GezyRaport (peran tak dikenal / tu murni). Pengawas/kepsek
+ * murni memetakan guru (hanya-lihat, lihat hanyaLihatDariRoles).
+ * Admin/
  * superadmin pusat murni memetakan admin di sini, tetapi JIT-nya
  * ditahan (lihat peranJit) — pemetaan ini untuk pengguna tertaut.
  */
 export function peranLokalDariRoles(roles: string[]): PeranLokal | null {
   if (punyaPeran(roles, "app_admin", "admin", "superadmin")) return "admin";
-  if (punyaPeran(roles, "guru", "kepala_sekolah")) return "guru";
+  if (punyaPeran(roles, "guru", "kepala_sekolah", "pengawas")) return "guru";
   if (punyaPeran(roles, "murid", "ortu")) return "siswa";
   return null;
 }
@@ -118,14 +148,15 @@ export function jenisTautanSiswa(roles: string[]): "murid" | "ortu" | null {
 
 /**
  * Peran JIT untuk akun tak dikenal. app_admin berlingkup JIT admin
- * (penempatan superadmin di pusat adalah izinnya); kepsek/guru JIT
- * guru; murid/ortu JIT siswa. Admin/superadmin pusat murni
- * TIDAK JIT (pending), kecuali ia juga guru/kepsek/murid/ortu —
+ * (penempatan superadmin di pusat adalah izinnya); guru JIT guru,
+ * pengawas/kepsek murni JIT guru hanya-lihat; murid/ortu JIT
+ * siswa. Admin/superadmin pusat murni
+ * TIDAK JIT (pending), kecuali ia juga guru/kepsek/pengawas/murid/ortu —
  * maka peran non-adminnya yang dipakai, bukan adminnya.
  */
 export function peranJit(roles: string[]): PeranLokal | null {
   if (roles.includes("app_admin")) return "admin";
-  if (punyaPeran(roles, "guru", "kepala_sekolah")) return "guru";
+  if (punyaPeran(roles, "guru", "kepala_sekolah", "pengawas")) return "guru";
   if (punyaPeran(roles, "murid", "ortu")) return "siswa";
   return null;
 }

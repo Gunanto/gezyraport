@@ -46,7 +46,7 @@
     <div id="hasilSimpan"></div>
   </div>
 </main>
-<script src="/js/common.js?v=20261222a"></script>
+<script src="/js/common.js?v=20261223a"></script>
 <script>
 const FITUR = "bk", KOLOM = "catatan_bk", JUDUL = "Catatan BK";
 
@@ -86,7 +86,7 @@ function tampilHasil(box, data) {
 (async () => {
   const user = await requireLogin(["guru", "admin"]);
   if (!user) return;
-  if (user.role === "guru" && !user.is_bk) {
+  if (user.role === "guru" && !user.hanya_lihat && !user.is_bk) {
     showMsg("msg", "Halaman ini khusus guru BK.", "error");
     return;
   }

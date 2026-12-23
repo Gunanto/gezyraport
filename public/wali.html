@@ -47,12 +47,15 @@
     <div id="hasilSimpan"></div>
   </div>
 </main>
-<script src="/js/common.js?v=20261222a"></script>
+<script src="/js/common.js?v=20261223a"></script>
 <script>
 async function init(user) {
   let daftar = [];
   if (user.role === "admin") {
     const r = await api("/api/admin/kelas");
+    daftar = r.ok ? r.data.kelas : [];
+  } else if (user.hanya_lihat) {
+    const r = await api("/api/catatan/kelas");
     daftar = r.ok ? r.data.kelas : [];
   } else {
     daftar = user.wali_kelas || [];
@@ -123,7 +126,7 @@ function tampilHasil(box, data) {
 (async () => {
   const user = await requireLogin(["guru", "admin"]);
   if (!user) return;
-  if (user.role === "guru" && !(user.wali_kelas && user.wali_kelas.length)) {
+  if (user.role === "guru" && !user.hanya_lihat && !(user.wali_kelas && user.wali_kelas.length)) {
     showMsg("msg", "Anda bukan wali kelas mana pun. Minta admin menetapkan Anda sebagai wali kelas.", "error");
     return;
   }
